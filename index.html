@@ -1,0 +1,3482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>计件记账助手</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Supabase JS SDK v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Google Fonts: Inter & Noto Sans SC -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 自定义滚动条隐藏但保留滚动功能 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* 打印专用样式：省墨黑白A4对账单 */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 8mm 10mm;
+      }
+      html,
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-size: 10pt;
+        min-height: 0 !important;
+        height: auto !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-only {
+        display: block !important;
+      }
+      .print-signature {
+        display: flex !important;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .print-container {
+        width: 100% !important;
+        max-width: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+      }
+      .print-container > * + * {
+        margin-top: 0 !important;
+      }
+      /* 仅当处于每月合计视图时打印月度汇总区块，否则打印逐笔明细区块 */
+      body.printing-monthly #sectionRecordsView {
+        display: none !important;
+      }
+      body.printing-monthly #sectionMonthlyView {
+        display: block !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      body:not(.printing-monthly) #sectionMonthlyView {
+        display: none !important;
+      }
+      body:not(.printing-monthly) #sectionRecordsView {
+        display: block !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      table.print-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+      }
+      table.print-table tr {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      table.print-table th,
+      table.print-table td {
+        border: 1px solid #222 !important;
+        padding: 2px 6px !important;
+        line-height: 1.15 !important;
+        text-align: left;
+        color: #000 !important;
+        font-size: 9pt !important;
+      }
+      table.print-table th {
+        background-color: #f3f4f6 !important;
+        font-weight: bold;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      table.print-table td.num,
+      table.print-table th.num {
+        text-align: right;
+      }
+      table.print-table tfoot td {
+        background-color: #f9fafb !important;
+        font-weight: bold !important;
+        border-top: 2px solid #000 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen pb-12">
+
+  <!-- ==================== 登入 / 注册操作界面 (未登录时全屏覆盖) ==================== -->
+  <div id="authScreen" class="fixed inset-0 z-50 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 flex items-center justify-center p-4 overflow-y-auto no-print">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200/80 overflow-hidden my-auto">
+      <!-- 顶部品牌区 -->
+      <div class="bg-slate-900 px-6 py-6 text-white text-center relative overflow-hidden">
+        <div class="w-12 h-12 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-2xl flex items-center justify-center mx-auto mb-3 shadow-lg">
+          记
+        </div>
+        <h1 class="text-xl font-extrabold tracking-tight">计件云端记账系统</h1>
+        <p class="text-xs text-slate-400 mt-1">多平台实时同步 · 电脑 / iPhone / 安卓通用</p>
+      </div>
+
+      <!-- 登录 / 注册切换标签 -->
+      <div class="px-6 pt-5">
+        <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button type="button" id="authTabLogin" onclick="switchAuthMode('LOGIN')"
+            class="py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer">
+            账号登录
+          </button>
+          <button type="button" id="authTabSignup" onclick="switchAuthMode('SIGNUP')"
+            class="py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+            注册新账号
+          </button>
+        </div>
+      </div>
+
+      <!-- 登录 / 注册表单 -->
+      <form id="authForm" onsubmit="handleAuthSubmit(event)" class="p-6 space-y-4">
+        <div>
+          <label for="authEmail" class="block text-xs font-bold text-slate-700 mb-1">登录邮箱 <span class="text-red-500">*</span></label>
+          <input type="email" id="authEmail" required autocomplete="email" placeholder="example@workshop.com"
+            class="w-full px-3.5 py-2.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+        </div>
+
+        <div>
+          <label for="authPassword" class="block text-xs font-bold text-slate-700 mb-1">登录密码 <span class="text-red-500">*</span></label>
+          <input type="password" id="authPassword" required minlength="6" autocomplete="current-password" placeholder="请输入至少 6 位密码"
+            class="w-full px-3.5 py-2.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+        </div>
+
+        <!-- 折叠/展开 Supabase 服务器配置 -->
+        <div class="border border-slate-200 rounded-xl bg-slate-50/70 overflow-hidden">
+          <button type="button" onclick="toggleSupabaseConfigBox()"
+            class="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+            <span class="flex items-center gap-1.5">
+              <span id="sbConfigDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+              <span>Supabase 数据库连接配置</span>
+            </span>
+            <span id="sbConfigStatusHint" class="text-[11px] font-semibold text-blue-600">点击设置/查看</span>
+          </button>
+          <div id="sbConfigFields" class="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-slate-200/80">
+            <div>
+              <label for="sbUrlInput" class="block text-[11px] font-semibold text-slate-600 mb-1">Project URL</label>
+              <input type="url" id="sbUrlInput" placeholder="https://xxxx.supabase.co"
+                class="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+            <div>
+              <label for="sbAnonKeyInput" class="block text-[11px] font-semibold text-slate-600 mb-1">Anon Public Key</label>
+              <input type="text" id="sbAnonKeyInput" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                class="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+            <p class="text-[11px] text-slate-500 leading-relaxed">
+              配置仅保存在当前设备浏览器中；多台设备登录同一邮箱即可实时同步云端账本。
+            </p>
+          </div>
+        </div>
+
+        <!-- 错误/提示信息框 -->
+        <div id="authErrorBox" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 leading-relaxed"></div>
+
+        <button type="submit" id="authSubmitBtn"
+          class="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-sm rounded-xl shadow-md transition cursor-pointer">
+          立即登录并同步云端
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 顶部导航栏 (打印时隐藏) -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md no-print">
+    <div class="max-w-4xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-amber-500 flex items-center justify-center text-slate-950 font-bold text-lg shadow-sm shrink-0">
+          记
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight leading-tight truncate">计件记账</h1>
+            <!-- 云端同步状态指示胶囊 -->
+            <button type="button" id="cloudSyncBadge" onclick="manualSyncFromCloud()" title="点击立即从云端拉取最新数据"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition cursor-pointer shrink-0">
+              <span id="cloudSyncDot" class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+              <span id="cloudSyncText">本地模式</span>
+            </button>
+            <!-- 会员期限状态胶囊 -->
+            <button type="button" id="membershipBadge" onclick="openModal('membershipModal')" title="查看会员使用期限与续费"
+              class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer shrink-0">
+              <span id="membershipBadgeText">VIP</span>
+            </button>
+          </div>
+          <p id="headerUserEmail" class="text-[11px] text-slate-400 leading-none mt-0.5 truncate">未登录云端账号</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button onclick="openModal('priceBookModal')" class="px-2.5 sm:px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs sm:text-sm font-medium text-amber-400 border border-slate-700 flex items-center gap-1 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path></svg>
+          <span class="hidden sm:inline">型号价格库</span>
+          <span class="sm:hidden">价格库</span>
+          <span id="priceBookCountBadge" class="bg-amber-500/20 text-amber-300 text-[11px] px-1.5 py-0.2 rounded-full">0</span>
+        </button>
+
+        <button onclick="openModal('settingsModal')" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer" title="云端账号与设置">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+        </button>
+
+        <button type="button" id="headerAuthBtn" onclick="handleHeaderAuthAction()"
+          class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-red-900/60 text-xs font-bold text-slate-200 hover:text-red-200 border border-slate-700 transition cursor-pointer">
+          登录
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主容器 -->
+  <main class="max-w-4xl mx-auto px-3 sm:px-4 pt-4 space-y-4 print-container">
+
+    <!-- 会员到期提示横幅 (仅当会员到期时显示，打印时隐藏) -->
+    <div id="membershipExpiredBanner" class="hidden bg-red-50 border border-red-200 text-red-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2 no-print">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">!</span>
+        <div class="min-w-0">
+          <div class="text-xs font-extrabold text-red-900 leading-tight truncate">会员已到期（仅可查看）</div>
+          <p id="membershipExpiredBannerDesc" class="text-[11px] text-red-700 mt-0.5 truncate">
+            请联系管理员延长到期时间，或刷新会员状态。
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" onclick="openModal('membershipModal')" class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition cursor-pointer">
+          详情
+        </button>
+        <button type="button" id="bannerRefreshMembershipBtn" onclick="refreshMembershipStatus()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-red-100 text-red-700 border border-red-300 text-[11px] font-bold transition cursor-pointer">
+          刷新
+        </button>
+      </div>
+    </div>
+
+    <!-- 1. 工人快速选择条 & 快速记账卡片 (打印时隐
+        <label for="activeWorkerSelect" class="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 leading-none">
+          <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+          第一步：选择当前记账工人
+        </label>
+        <button type="button" onclick="openModal('workerModal')" class="text-[11px] font-semibold text-blue-600 hover:text-blue-700 px-1.5 py-0.5 rounded hover:bg-blue-50 transition leading-none">
+          管理工人
+        </button>
+      </div>
+
+      <!-- 工人下拉菜单与快捷新增 -->
+      <div class="flex items-center gap-2 mb-1.5">
+        <select id="activeWorkerSelect" onchange="selectActiveWorker(this.value)"
+          class="flex-1 px-3 py-1 rounded-lg font-bold text-xs sm:text-sm bg-slate-50 text-slate-900 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition cursor-pointer leading-tight">
+          <!-- 动态渲染工人选项 -->
+        </select>
+        <button type="button" onclick="openModal('workerModal')" class="shrink-0 px-2.5 py-1 rounded-lg font-semibold text-xs bg-white text-blue-600 hover:bg-blue-50 border border-dashed border-blue-300 transition cursor-pointer leading-tight">
+          + 新增工人
+        </button>
+      </div>
+
+      <hr class="border-slate-100 my-1.5">
+
+      <!-- 快速记账表单 -->
+      <form id="entryForm" onsubmit="handleSaveRecord(event)" class="space-y-3.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+            第二步：录入货品计件信息
+          </span>
+          <div class="flex items-center gap-2">
+            <label for="entryDate" class="text-xs text-slate-500 font-medium">日期:</label>
+            <input type="date" id="entryDate" required
+              class="text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+        </div>
+
+        <!-- 输入网格：单号、型号、数量、单价紧凑排成一行 -->
+        <div id="entryRowsContainer" class="space-y-2.5">
+          <div class="entry-row bg-slate-50/70 px-2.5 py-1.5 rounded-xl border border-slate-200/80 space-y-0.5">
+            <div class="flex items-center justify-end h-3 leading-none overflow-hidden">
+              <button type="button" onclick="removeEntryRow(this)" class="remove-row-btn hidden text-[10px] font-semibold text-red-500 hover:text-red-700 px-1 py-0 h-3 leading-3 rounded hover:bg-red-50 transition cursor-pointer">
+                删除此条
+              </button>
+            </div>
+            <div class="grid grid-cols-12 gap-1.5 sm:gap-2.5">
+              <!-- 单号 (缩小1/3 -> 占3份) -->
+              <div class="col-span-3 min-w-0">
+                <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单号</label>
+                <input type="text" placeholder="可不填" autocomplete="off"
+                  class="row-order w-full px-2 sm:px-2.5 py-2 text-xs sm:text-sm font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                <!-- 最近单号快捷标签 -->
+                <div id="recentOrdersChips" class="recent-orders-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
+              </div>
+
+              <!-- 型号 (增加1/3 -> 占5份) -->
+              <div class="col-span-5 min-w-0 relative">
+                <div class="flex items-center justify-between mb-1 gap-0.5">
+                  <label class="block text-[11px] sm:text-xs font-bold text-slate-700 truncate">型号 <span class="text-red-500">*</span></label>
+                  <span class="row-auto-price-badge hidden text-[9px] font-bold bg-emerald-100 text-emerald-700 px-1 py-0.2 rounded shrink-0">已匹配</span>
+                </div>
+                <input type="text" list="modelDatalist" required placeholder="输入型号" autocomplete="off"
+                  onfocus="openModelDropdown(this)"
+                  oninput="handleRowModelInput(this); openModelDropdown(this)"
+                  onblur="closeModelDropdownDelayed(this)"
+                  class="row-model w-full px-2 sm:px-2.5 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                <!-- 自定义型号联想下拉菜单 -->
+                <div class="row-model-dropdown hidden absolute left-0 right-0 top-[68px] z-30 bg-white border border-slate-300 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100"></div>
+                <!-- 常用型号快捷标签 -->
+                <div class="quick-models-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
+              </div>
+
+              <!-- 双数 (原3份 -> 减小1/3占2份) -->
+              <div class="col-span-2 min-w-0">
+                <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">数量 <span class="text-red-500">*</span></label>
+                <input type="number" step="any" min="0.01" required placeholder="双数"
+                  oninput="updateLiveSubtotal()"
+                  class="row-pairs w-full px-1.5 sm:px-2 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+              </div>
+
+              <!-- 单价 (原3份 -> 减小1/3占2份) -->
+              <div class="col-span-2 min-w-0">
+                <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单价(<span class="currency-symbol">€</span>)</label>
+                <input type="number" step="any" min="0" placeholder="可空"
+                  oninput="updateLiveSubtotal()"
+                  class="row-price w-full px-1.5 sm:px-2 py-2 text-xs sm:text-sm font-bold text-amber-700 bg-amber-50/60 border border-amber-300 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <datalist id="modelDatalist"></datalist>
+
+        <!-- 实时小计展示条 -->
+        <div class="pt-2 flex items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+          <div class="flex items-center justify-between sm:justify-start gap-4 px-1">
+            <div>
+              <span class="text-xs text-slate-500 block">当前工人</span>
+              <span id="formActiveWorkerDisplay" class="text-sm font-bold text-blue-700">未选择</span>
+            </div>
+            <div class="h-7 w-px bg-slate-200"></div>
+            <div>
+              <span class="text-xs text-slate-500 block">合计小计 (<span id="entryRowCountDisplay">1</span> 条)</span>
+              <span class="text-xl font-extrabold text-slate-900">
+                <span class="currency-symbol">€</span><span id="liveSubtotal">0.00</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- 屏幕右侧中间悬浮快捷操作键（+ 添加条数 & 保存，圆形贴紧最右边缘） -->
+    <div id="floatingEntryActions" class="fixed right-0 top-1/2 -translate-y-1/2 z-40 flex flex-col gap-2.5 pr-0 no-print">
+      <button type="button" onclick="addEntryRow()" title="添加一条记账"
+        class="w-11 h-11 rounded-full bg-white/95 hover:bg-blue-50 active:scale-95 text-blue-600 border-2 border-blue-500 shadow-lg flex items-center justify-center font-extrabold text-xl transition cursor-pointer">
+        +
+      </button>
+      <button type="submit" form="entryForm" id="floatingSaveBtn" title="保存记账"
+        class="w-11 h-11 rounded-full bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-lg flex items-center justify-center font-bold text-xs tracking-tight transition cursor-pointer">
+        <span id="saveRecordsBtnText">保存</span>
+      </button>
+    </div>
+
+    <!-- 2. 视图切换导航标签 (明细流水 vs 每月合计) -->
+    <div class="grid grid-cols-2 gap-2 bg-slate-200/80 p-1.5 rounded-2xl no-print">
+      <button type="button" id="tabBtnRecords" onclick="switchMainTab('records')"
+        class="py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 bg-white text-slate-900 shadow-xs transition cursor-pointer">
+        <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+        <span>逐笔明细与对账</span>
+      </button>
+      <button type="button" id="tabBtnMonthly" onclick="switchMainTab('monthly')"
+        class="py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 text-slate-600 hover:text-slate-900 transition cursor-pointer">
+        <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+        <span>每月合计汇总</span>
+      </button>
+    </div>
+
+    <!-- 3A. 统计摘要与筛选工具栏 (逐笔明细视图) -->
+    <section id="sectionRecordsView" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+      <!-- 筛选控制栏 (打印隐藏) -->
+      <div class="space-y-3 no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+            <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+            计件明细与对账统计
+          </h2>
+
+          <div class="flex items-center gap-2">
+            <button onclick="exportCSV()" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+              导出表格(CSV)
+            </button>
+            <button onclick="printStatement()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+              打印明细对账单
+            </button>
+          </div>
+        </div>
+
+        <!-- 筛选条件组合 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <!-- 按工人筛选 -->
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">筛选工人</label>
+            <select id="filterWorker" onchange="renderRecords()"
+              class="w-full px-2.5 py-2 text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">全部工人</option>
+            </select>
+          </div>
+
+          <!-- 时间范围快捷筛选 -->
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">时间范围</label>
+            <select id="filterPeriod" onchange="handlePeriodChange()"
+              class="w-full px-2.5 py-2 text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="THIS_MONTH">本月记录</option>
+              <option value="TODAY">今日记录</option>
+              <option value="LAST_MONTH">上月记录</option>
+              <option value="CUSTOM_MONTH">指定月份...</option>
+              <option value="ALL">全部历史</option>
+            </select>
+          </div>
+
+          <!-- 指定月份选择器 (默认隐藏，选指定月份时显示) -->
+          <div id="customMonthWrapper" class="hidden">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">选择月份</label>
+            <input type="month" id="filterCustomMonth" onchange="renderRecords()"
+              class="w-full px-2.5 py-1.5 text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+
+          <!-- 搜索单号或型号 -->
+          <div id="searchInputWrapper" class="col-span-2 sm:col-span-2">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">搜索单号 / 型号</label>
+            <div class="relative">
+              <input type="text" id="filterSearch" oninput="renderRecords()" placeholder="输入单号或型号关键字..."
+                class="w-full pl-8 pr-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 打印专用的A4抬头信息 (平时隐藏，仅打印时显示) -->
+      <div class="hidden print-only border-b-2 border-black pb-2 mb-2">
+        <div class="flex justify-between items-end">
+          <div>
+            <h1 class="text-xl font-bold tracking-wide">计件工资对账单</h1>
+            <p class="text-xs mt-1">
+              <span class="font-bold">结算工人：</span><span id="printWorkerName">全部工人</span>
+              <span class="mx-3">|</span>
+              <span class="font-bold">统计周期：</span><span id="printPeriodText">本月</span>
+            </p>
+          </div>
+          <div class="text-right text-xs">
+            <p>打印日期：<span id="printDateText"></span></p>
+            <p>记录条数：<span id="printRowCount">0</span> 笔</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 汇总卡片 (打印时表尾已有合计，隐藏卡片以节省纸张防止多出一页) -->
+      <div class="grid grid-cols-2 gap-3 no-print">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div class="text-xs font-medium text-slate-500">筛选合计双数</div>
+          <div class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">
+            <span id="summaryTotalPairs">0</span> <span class="text-xs font-normal text-slate-500">双</span>
+          </div>
+        </div>
+        <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5">
+          <div class="text-xs font-medium text-blue-700">筛选合计金额</div>
+          <div class="text-xl sm:text-2xl font-extrabold text-blue-700 mt-0.5">
+            <span class="currency-symbol">€</span><span id="summaryTotalAmount">0.00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 桌面端 & 打印 表格视图 -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse print-table">
+          <thead>
+            <tr class="border-b-2 border-slate-200 text-xs font-bold text-slate-500 uppercase">
+              <th class="py-2.5 px-2">日期</th>
+              <th class="py-2.5 px-2">工人</th>
+              <th class="py-2.5 px-2">单号</th>
+              <th class="py-2.5 px-2">型号</th>
+              <th class="py-2.5 px-2 text-right num">双数</th>
+              <th class="py-2.5 px-2 text-right num">单价</th>
+              <th class="py-2.5 px-2 text-right num">小计</th>
+              <th class="py-2.5 px-2 text-center no-print">操作</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTableBody" class="divide-y divide-slate-100 text-sm">
+            <!-- 动态渲染记录 -->
+          </tbody>
+          <tfoot id="recordsTableFoot" class="hidden border-t-2 border-slate-300 bg-slate-50 font-bold text-sm">
+            <tr>
+              <td colspan="4" class="py-2.5 px-2 text-slate-800">本页筛选合计</td>
+              <td id="footTotalPairs" class="py-2.5 px-2 text-right num text-slate-900">0</td>
+              <td class="py-2.5 px-2 text-right num text-slate-400">-</td>
+              <td id="footTotalAmount" class="py-2.5 px-2 text-right num text-blue-700">€0.00</td>
+              <td class="no-print"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <!-- 空状态提示 -->
+      <div id="emptyState" class="hidden py-10 text-center no-print">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-slate-100 text-slate-400 mb-3">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+        </div>
+        <p class="text-sm font-semibold text-slate-600">当前筛选条件下暂无计件记录</p>
+        <p class="text-xs text-slate-400 mt-1">请在上方输入单号、型号、双数和单价开始记账</p>
+      </div>
+
+      <!-- 打印专用的底部签名栏 -->
+      <div class="hidden print-signature pt-4 mt-4 border-t border-black justify-between text-xs">
+        <div>制表/核对人签字：____________________</div>
+        <div>工人确认签字：____________________</div>
+      </div>
+    </section>
+
+    <!-- 3B. 每月合计汇总专属视图 (默认隐藏) -->
+    <section id="sectionMonthlyView" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+      <!-- 顶部模式切换与操作栏 (打印隐藏) -->
+      <div class="space-y-3 no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+            <button type="button" id="monthlySubModeByMonth" onclick="switchMonthlySubMode('BY_MONTH')"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer">
+              按月汇总全厂工人
+            </button>
+            <button type="button" id="monthlySubModeByWorker" onclick="switchMonthlySubMode('BY_WORKER')"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+              单人历月趋势合计
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button onclick="exportMonthlyCSV()" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+              导出月度表
+            </button>
+            <button onclick="printMonthlyStatement()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+              打印月度汇总表
+            </button>
+          </div>
+        </div>
+
+        <!-- 子模式1 控制栏：选择月份 -->
+        <div id="monthlyByMonthControls" class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="monthlyTargetMonth" class="text-xs font-bold text-slate-700">统计月份：</label>
+            <input type="month" id="monthlyTargetMonth" onchange="renderMonthlySummary()"
+              class="px-3 py-1.5 text-sm font-bold bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <button type="button" onclick="shiftTargetMonth(-1)" class="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition cursor-pointer">上个月</button>
+            <button type="button" onclick="shiftTargetMonth(0)" class="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition cursor-pointer">本月</button>
+            <label for="monthlyByMonthWorkerFilter" class="text-xs font-bold text-slate-700 ml-1">工人：</label>
+            <select id="monthlyByMonthWorkerFilter" onchange="renderMonthlySummary()"
+              class="px-3 py-1.5 text-xs sm:text-sm font-bold bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">全厂工人</option>
+            </select>
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+            <input type="checkbox" id="hideZeroWorkersCheckbox" onchange="renderMonthlySummary()" class="rounded text-blue-600 focus:ring-0 w-4 h-4">
+            <span>隐藏当月无记录工人</span>
+          </label>
+        </div>
+
+        <!-- 子模式2 控制栏：选择单个工人查看所有月份 -->
+        <div id="monthlyByWorkerControls" class="hidden flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+          <div class="flex items-center gap-2">
+            <label for="monthlyTargetWorker" class="text-xs font-bold text-slate-700">选择工人：</label>
+            <select id="monthlyTargetWorker" onchange="renderMonthlySummary()"
+              class="px-3 py-1.5 text-sm font-bold bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </select>
+          </div>
+          <span class="text-xs text-slate-500">点击任意月份行可查看该月详细流水</span>
+        </div>
+      </div>
+
+      <!-- 打印专用的月度A4抬头信息 -->
+      <div class="hidden print-only border-b-2 border-black pb-2 mb-2">
+        <div class="flex justify-between items-end">
+          <div>
+            <h1 id="printMonthlyTitle" class="text-xl font-bold tracking-wide">月度工资汇总表</h1>
+            <p class="text-xs mt-1">
+              <span class="font-bold">统计对象：</span><span id="printMonthlySubject">全厂工人</span>
+              <span class="mx-3">|</span>
+              <span class="font-bold">统计周期：</span><span id="printMonthlyPeriod">2026-12</span>
+            </p>
+          </div>
+          <div class="text-right text-xs">
+            <p>打印日期：<span id="printMonthlyDateText"></span></p>
+            <p>制表单位：计件生产车间</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 月度总览卡片 (打印时表尾已有合计，隐藏卡片以节省纸张防止多出一页) -->
+      <div class="grid grid-cols-3 gap-2.5 sm:gap-3 no-print">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+          <div id="monthlyCard1Label" class="text-[11px] sm:text-xs font-medium text-slate-500">当月活跃人数 / 笔数</div>
+          <div id="monthlyCard1Value" class="text-base sm:text-xl font-extrabold text-slate-900 mt-0.5">0 人 / 0 笔</div>
+        </div>
+        <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-3">
+          <div class="text-[11px] sm:text-xs font-medium text-amber-800">月度总双数合计</div>
+          <div class="text-base sm:text-xl font-extrabold text-amber-900 mt-0.5">
+            <span id="monthlyTotalPairs">0</span> <span class="text-xs font-normal">双</span>
+          </div>
+        </div>
+        <div class="bg-blue-50/80 border border-blue-200 rounded-xl p-3">
+          <div class="text-[11px] sm:text-xs font-medium text-blue-700">月度总工资合计</div>
+          <div class="text-base sm:text-xl font-extrabold text-blue-700 mt-0.5">
+            <span class="currency-symbol">€</span><span id="monthlyTotalAmount">0.00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 月度合计汇总表 -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse print-table">
+          <thead id="monthlyTableHead">
+            <!-- 动态渲染表头 -->
+          </thead>
+          <tbody id="monthlyTableBody" class="divide-y divide-slate-100 text-sm">
+            <!-- 动态渲染月度汇总行 -->
+          </tbody>
+          <tfoot id="monthlyTableFoot" class="border-t-2 border-slate-300 bg-slate-50 font-bold text-sm">
+            <!-- 动态渲染全厂/全期总计行 -->
+          </tfoot>
+        </table>
+      </div>
+
+      <p class="text-xs text-slate-400 no-print">
+        提示：点击表格中的任意一行，即可直接跳转并展开该工人当月的逐笔计件明细与打印单人月度对账单。
+      </p>
+
+      <!-- 打印专用的月度底部签名栏 -->
+      <div class="hidden print-signature pt-4 mt-4 border-t border-black justify-between text-xs">
+        <div>车间主管核准：____________________</div>
+        <div>财务结算签字：____________________</div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 弹窗 1：型号价格库管理 ==================== -->
+  <div id="priceBookModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">型号价格库 (自动记忆)</h3>
+          <p class="text-xs text-slate-500">每次记账会自动保存或更新对应型号的单价</p>
+        </div>
+        <button onclick="closeModal('priceBookModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+
+      <!-- 新增/更新型号单价表单 -->
+      <form onsubmit="handleAddModelPrice(event)" class="p-4 bg-amber-50/60 border-b border-amber-100 flex gap-2">
+        <input type="text" id="newBookModel" required placeholder="输入型号 (如 A-102)"
+          class="flex-1 px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500">
+        <input type="number" id="newBookPrice" step="0.001" min="0" required placeholder="单价"
+          class="w-28 px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500">
+        <button type="submit" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm rounded-xl transition">
+          保存
+        </button>
+      </form>
+
+      <!-- 搜索型号 -->
+      <div class="px-4 pt-3">
+        <input type="text" id="searchPriceBookInput" oninput="renderPriceBookList()" placeholder="搜索已保存的型号..."
+          class="w-full px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </div>
+
+      <!-- 型号价格列表 -->
+      <div id="priceBookListContainer" class="p-4 overflow-y-auto flex-1 space-y-2">
+        <!-- 动态渲染 -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 2：工人管理 ==================== -->
+  <div id="workerModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">管理车间工人</h3>
+          <p class="text-xs text-slate-500">添加新工人、修改姓名或调整顺序</p>
+        </div>
+        <button onclick="closeModal('workerModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+
+      <form onsubmit="handleAddWorker(event)" class="p-4 border-b border-slate-100 flex gap-2">
+        <input type="text" id="newWorkerName" required placeholder="输入新工人姓名或工号..."
+          class="flex-1 px-3 py-2.5 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl transition">
+          添加工人
+        </button>
+      </form>
+
+      <div id="workerManageList" class="p-4 overflow-y-auto flex-1 space-y-2">
+        <!-- 动态渲染工人列表 -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 3：编辑单条记录 ==================== -->
+  <div id="editRecordModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-base font-bold text-slate-900">修改记账记录</h3>
+        <button onclick="closeModal('editRecordModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <form onsubmit="handleUpdateRecord(event)" class="p-4 space-y-3">
+        <input type="hidden" id="editRecordId">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">日期</label>
+            <input type="date" id="editDate" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">工人</label>
+            <select id="editWorker" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">单号 <span class="text-[11px] font-normal text-slate-400">(可空)</span></label>
+            <input type="text" id="editOrderNo" placeholder="可不填" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">型号</label>
+            <input type="text" id="editModel" required class="w-full px-3 py-2 text-sm font-bold border border-slate-300 rounded-xl">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">双数</label>
+            <input type="number" id="editPairs" step="any" min="0.01" required class="w-full px-3 py-2 text-sm font-bold border border-slate-300 rounded-xl">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">单价 <span class="text-[11px] font-normal text-slate-400">(可空)</span></label>
+            <input type="number" id="editPrice" step="0.001" min="0" placeholder="待定价" class="w-full px-3 py-2 text-sm font-bold border border-slate-300 rounded-xl">
+          </div>
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('editRecordModal')" class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 rounded-xl">取消</button>
+          <button type="submit" class="px-5 py-2 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl">保存修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 4：系统设置与数据备份 ==================== -->
+  <div id="settingsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
+        <h3 class="text-base font-bold text-slate-900">云端同步、货币与数据备份</h3>
+        <button onclick="closeModal('settingsModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <div class="p-5 space-y-5 overflow-y-auto">
+        <!-- 云端账号状态卡片 -->
+        <div class="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-blue-900">Supabase 云端同步账号</span>
+            <span id="settingsCloudStatusText" class="text-[11px] font-bold text-blue-700">未连接</span>
+          </div>
+          <div id="settingsUserEmailDisplay" class="text-xs text-slate-700 font-medium break-all">
+            当前未登录云端账号（处于本地模式）
+          </div>
+          <!-- 持久显示的同步错误诊断框 -->
+          <div id="settingsSyncErrorBox" class="hidden p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] font-mono text-red-700 break-all leading-relaxed"></div>
+          <div class="flex items-center gap-2 pt-1">
+            <button type="button" id="settingsSyncNowBtn" onclick="manualSyncFromCloud()" class="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition cursor-pointer">
+              立即双向同步
+            </button>
+            <button type="button" id="settingsAuthSwitchBtn" onclick="openAuthScreenFromSettings()" class="py-2 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold rounded-lg transition cursor-pointer">
+              登录 / 切换账号
+            </button>
+          </div>
+        </div>
+
+        <!-- 会员期限状态卡片 -->
+        <div class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2">
+          <div class="min-w-0 leading-tight">
+            <div class="text-[11px] font-bold text-amber-900">会员期限</div>
+            <div id="settingsMembershipDesc" class="text-[10px] text-amber-800 mt-0.5 truncate">未登录云端账号</div>
+            <div id="settingsMembershipRemaining" class="text-[11px] font-extrabold text-amber-950 mt-0.5 truncate">剩余时间：未登录</div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" id="settingsRefreshMembershipBtn" onclick="refreshMembershipStatus()" class="py-1 px-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold rounded-lg transition cursor-pointer">
+              刷新
+            </button>
+            <button type="button" onclick="openModal('wechatServiceModal')" class="py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition cursor-pointer">
+              客服微信
+            </button>
+            <button type="button" onclick="closeModal('settingsModal'); openModal('membershipModal')" class="py-1 px-2 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold rounded-lg transition cursor-pointer">
+              期限
+            </button>
+          </div>
+        </div>
+
+        <!-- 货币符号切换 -->
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">货币单位符号</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" onclick="setCurrency('€')" class="currency-btn py-2 rounded-xl border text-sm font-bold transition" data-curr="€">欧元 (€)</button>
+            <button type="button" onclick="setCurrency('¥')" class="currency-btn py-2 rounded-xl border text-sm font-bold transition" data-curr="¥">人民币 (¥)</button>
+            <button type="button" onclick="setCurrency('$')" class="currency-btn py-2 rounded-xl border text-sm font-bold transition" data-curr="$">美元 ($)</button>
+          </div>
+        </div>
+
+        <hr class="border-slate-100">
+
+        <!-- JSON 备份与恢复 -->
+        <div class="space-y-2.5">
+          <label class="block text-xs font-bold text-slate-700">本地文件备份 (防止清理浏览器缓存丢失)</label>
+
+          <!-- 指定自动备份文件夹与开关 -->
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-800">保存后自动下载 / 备份 JSON</div>
+                <div id="autoBackupFolderStatus" class="text-[11px] text-slate-500 truncate mt-0.5">开启后每次保存记账自动下载 .json 文件</div>
+              </div>
+              <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0 cursor-pointer select-none">
+                <input type="checkbox" id="autoBackupEnabledCheckbox" onchange="toggleAutoBackupEnabled(this.checked)" class="rounded text-blue-600 focus:ring-0 w-4 h-4">
+                <span>自动导出</span>
+              </label>
+            </div>
+            <div id="desktopDirPickerRow" class="flex items-center gap-2">
+              <button type="button" onclick="chooseBackupDirectory()" class="flex-1 py-2 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold rounded-lg transition cursor-pointer">
+                选择 / 更改指定文件夹
+              </button>
+              <button type="button" id="clearBackupDirBtn" onclick="clearBackupDirectory()" class="hidden py-2 px-2.5 bg-white hover:bg-red-50 text-red-600 border border-slate-200 text-xs font-semibold rounded-lg transition cursor-pointer">
+                清除
+              </button>
+            </div>
+            <p id="iosBackupTip" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+              iPhone 提示：保存时弹窗点“下载”即可存入“文件”App；如需固定存到指定文件夹，可在 iPhone「设置 → Safari 浏览器 → 下载项」中修改默认文件夹。
+            </p>
+          </div>
+
+          <button onclick="backupJSON()" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path></svg>
+            下载完整数据包 (.json)
+          </button>
+
+          <label class="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+            从备份文件恢复数据
+            <input type="file" accept=".json" onchange="restoreJSON(event)" class="hidden">
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义确认弹窗 (替代原生 confirm) -->
+  <div id="confirmModal" class="fixed inset-0 bg-slate-900/60 z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5 space-y-4">
+      <h4 id="confirmTitle" class="text-base font-bold text-slate-900">确认操作</h4>
+      <p id="confirmMessage" class="text-sm text-slate-600">确定要执行此操作吗？</p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeConfirmModal()" class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 rounded-xl">取消</button>
+        <button id="confirmActionBtn" class="px-4 py-2 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl">确定删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 5：会员使用期限查看 ==================== -->
+  <div id="membershipModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-900 text-white">
+        <div>
+          <h3 class="text-sm font-bold">会员使用期限</h3>
+          <p class="text-[10px] text-slate-400">仅可查看历史资料 · 到期后本地数据保留</p>
+        </div>
+        <button onclick="closeModal('membershipModal')" class="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <div class="p-4 space-y-3">
+        <!-- 当前状态 -->
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-[11px] text-slate-500">当前会员状态</div>
+            <div id="modalMembershipStatus" class="text-xs font-extrabold text-slate-900 mt-0.5">加载中...</div>
+          </div>
+          <div id="modalMembershipExpiry" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">--</div>
+        </div>
+
+        <!-- 年度会员套餐说明 -->
+        <div class="p-2.5 rounded-xl border border-amber-300 bg-amber-50/50 flex items-center justify-between">
+          <div>
+            <div class="text-xs font-extrabold text-amber-900">年度会员</div>
+            <div class="text-[10px] text-amber-700">365 天 · 仅可查看历史资料时不可记账</div>
+          </div>
+          <div class="text-sm font-extrabold text-amber-900">365 ¥</div>
+        </div>
+
+        <p class="text-[11px] text-slate-600 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+          请在 Supabase 后台 <b>user_memberships</b> 修改 <code>expires_at</code> 后点下方按钮刷新。
+        </p>
+        <div id="modalRefreshFeedback" class="hidden text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="modalRefreshMembershipBtn" onclick="refreshMembershipStatus()" class="w-full py-2 px-3 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold rounded-xl shadow-xs transition cursor-pointer">
+            一键刷新会员状态
+          </button>
+          <button type="button" onclick="openModal('wechatServiceModal')" class="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl shadow-xs transition cursor-pointer">
+            客服微信
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 6：客服微信二维码 ==================== -->
+  <div id="wechatServiceModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-xs overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-900 text-white">
+        <h3 class="text-sm font-bold">联系客服微信</h3>
+        <button onclick="closeModal('wechatServiceModal')" class="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <div class="p-4 text-center space-y-3">
+        <p class="text-xs text-slate-600">扫码或点击下方链接打开客服微信二维码</p>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-center">
+          <img src="https://fei410993904.github.io/bolla/wx.png" alt="客服微信二维码"
+            onerror="this.onerror=null;this.src='https://placehold.co/220x220/f8fafc/334155?text=WeChat+QR';"
+            class="w-48 h-48 object-contain rounded-lg">
+        </div>
+        <a href="https://fei410993904.github.io/bolla/wx.png" target="_blank" rel="noopener noreferrer"
+          class="block w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition">
+          打开客服微信图片链接
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-full shadow-lg text-sm font-medium flex items-center gap-2 opacity-0 pointer-events-none transition-opacity duration-200 no-print">
+    <span id="toastIcon" class="text-emerald-400">✓</span>
+    <span id="toastMsg">操作成功</span>
+  </div>
+
+  <script>
+    // ==================== 状态与本地存储管理 ====================
+    const STORAGE_KEYS = {
+      WORKERS: 'shoe_factory_workers_v1',
+      RECORDS: 'shoe_factory_records_v1',
+      PRICE_BOOK: 'shoe_factory_pricebook_v1',
+      ACTIVE_WORKER: 'shoe_factory_active_worker_v1',
+      CURRENCY: 'shoe_factory_currency_v1',
+      AUTO_BACKUP_ENABLED: 'shoe_factory_auto_backup_enabled_v1',
+      SB_URL: 'shoe_factory_supabase_url_v1',
+      SB_ANON_KEY: 'shoe_factory_supabase_anon_key_v1',
+      OFFLINE_SKIP_AUTH: 'shoe_factory_offline_skip_auth_v1'
+    };
+
+    const BACKUP_DB_NAME = 'shoe_factory_backup_db_v1';
+    const BACKUP_STORE_NAME = 'handles';
+    const BACKUP_DIR_KEY = 'target_dir_handle';
+    let targetDirHandle = null;
+    let autoBackupEnabled = true;
+
+    // ==================== Supabase 云端认证与同步状态 ====================
+    // 如果你有固定的 Supabase 项目地址，也可以直接填在下面两个默认值里，所有设备打开网页就能直接登录，无需手动填 URL
+    const DEFAULT_SUPABASE_URL = 'https://crfxkklkblgrjvjxowmm.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_7ulGSIEinKpkxhCNPXLffg_LE-ezsAE';
+    const SUPABASE_TABLE = 'user_piecework_books';
+    const MEMBERSHIP_TABLE = 'user_memberships';
+
+    let supabaseClient = null;
+    let currentCloudUser = null;
+    let realtimeChannel = null;
+    let authMode = 'LOGIN'; // 'LOGIN' | 'SIGNUP'
+    let cloudPushTimer = null;
+    let isApplyingRemoteData = false;
+    let currentMembership = { status: 'UNKNOWN', plan: 'free', expiresAt: null, isActive: true };
+    let state = {
+      workers: ['工人A', '工人B', '工人C'],
+      activeWorker: '工人A',
+      records: [],
+      priceBook: {}, // 格式: { "型号名称": 单价数值 }
+      currency: '€',
+      updatedAt: 0
+    };
+
+    let currentMainTab = 'records'; // 'records' | 'monthly'
+    let currentMonthlySubMode = 'BY_MONTH'; // 'BY_MONTH' | 'BY_WORKER'
+
+    // 更新顶部云端同步状态胶囊与设置页账号状态 UI
+    function updateCloudStatusUI(status, text) {
+      const dot = document.getElementById('cloudSyncDot');
+      const label = document.getElementById('cloudSyncText');
+      const headerEmail = document.getElementById('headerUserEmail');
+      const headerAuthBtn = document.getElementById('headerAuthBtn');
+      const settingsStatus = document.getElementById('settingsCloudStatusText');
+      const settingsEmail = document.getElementById('settingsUserEmailDisplay');
+
+      if (label && text) label.textContent = text;
+      if (settingsStatus && text) settingsStatus.textContent = text;
+
+      if (dot) {
+        if (status === 'SYNCED') dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        else if (status === 'SYNCING') dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse';
+        else if (status === 'ERROR') dot.className = 'w-1.5 h-1.5 rounded-full bg-red-400';
+        else dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
+      }
+
+      if (currentCloudUser && currentCloudUser.email) {
+        if (headerEmail) headerEmail.textContent = currentCloudUser.email;
+        if (settingsEmail) settingsEmail.textContent = `当前账号：${currentCloudUser.email}`;
+        if (headerAuthBtn) headerAuthBtn.textContent = '退出';
+      } else {
+        if (headerEmail) headerEmail.textContent = '未登录云端账号';
+        if (settingsEmail) settingsEmail.textContent = '当前未登录云端账号（处于本地模式）';
+        if (headerAuthBtn) headerAuthBtn.textContent = '登录';
+      }
+    }
+
+    // ==================== Supabase 初始化与登录界面交互 ====================
+    function getSavedSupabaseConfig() {
+      const url = (localStorage.getItem(STORAGE_KEYS.SB_URL) || DEFAULT_SUPABASE_URL || '').trim();
+      const key = (localStorage.getItem(STORAGE_KEYS.SB_ANON_KEY) || DEFAULT_SUPABASE_ANON_KEY || '').trim();
+      return { url, key };
+    }
+
+    function initSupabaseClient(url, key) {
+      if (!url || !key || !window.supabase) {
+        supabaseClient = null;
+        return null;
+      }
+      try {
+        supabaseClient = window.supabase.createClient(url, key);
+        return supabaseClient;
+      } catch (err) {
+        console.error('Supabase 初始化失败:', err);
+        supabaseClient = null;
+        return null;
+      }
+    }
+
+    function populateAuthConfigUI() {
+      const { url, key } = getSavedSupabaseConfig();
+      const urlInput = document.getElementById('sbUrlInput');
+      const keyInput = document.getElementById('sbAnonKeyInput');
+      const dot = document.getElementById('sbConfigDot');
+      const hint = document.getElementById('sbConfigStatusHint');
+      const fields = document.getElementById('sbConfigFields');
+
+      if (urlInput) urlInput.value = url;
+      if (keyInput) keyInput.value = key;
+
+      if (url && key) {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        if (hint) hint.textContent = '已配置 (点击展开修改)';
+        if (fields) fields.classList.add('hidden');
+      } else {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        if (hint) hint.textContent = '首次使用请先填写';
+        if (fields) fields.classList.remove('hidden');
+      }
+    }
+
+    function toggleSupabaseConfigBox() {
+      const fields = document.getElementById('sbConfigFields');
+      if (fields) fields.classList.toggle('hidden');
+    }
+
+    function switchAuthMode(mode) {
+      authMode = mode;
+      const tabLogin = document.getElementById('authTabLogin');
+      const tabSignup = document.getElementById('authTabSignup');
+      const submitBtn = document.getElementById('authSubmitBtn');
+      const errBox = document.getElementById('authErrorBox');
+      if (errBox) errBox.classList.add('hidden');
+
+      if (mode === 'LOGIN') {
+        tabLogin.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        tabSignup.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        submitBtn.textContent = '立即登录并同步云端';
+      } else {
+        tabSignup.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        tabLogin.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        submitBtn.textContent = '注册账号并进入记账';
+      }
+    }
+
+    function showAuthError(msg) {
+      const box = document.getElementById('authErrorBox');
+      if (!box) return;
+      if (!msg) {
+        box.classList.add('hidden');
+        box.textContent = '';
+      } else {
+        box.textContent = msg;
+        box.classList.remove('hidden');
+      }
+    }
+
+    function showAuthScreen() {
+      populateAuthConfigUI();
+      showAuthError('');
+      document.getElementById('authScreen').classList.remove('hidden');
+    }
+
+    function hideAuthScreen() {
+      document.getElementById('authScreen').classList.add('hidden');
+    }
+
+    function openAuthScreenFromSettings() {
+      closeModal('settingsModal');
+      showAuthScreen();
+    }
+
+    async function handleHeaderAuthAction() {
+      if (currentCloudUser && supabaseClient) {
+        openConfirm('退出云端登录', `确定要退出当前账号 (${currentCloudUser.email}) 吗？本地缓存数据仍会保留。`, async () => {
+          if (realtimeChannel) {
+            supabaseClient.removeChannel(realtimeChannel);
+            realtimeChannel = null;
+          }
+          await supabaseClient.auth.signOut();
+          currentCloudUser = null;
+          localStorage.removeItem(STORAGE_KEYS.OFFLINE_SKIP_AUTH);
+          updateCloudStatusUI('OFFLINE', '未登录');
+          showAuthScreen();
+          showToast('已退出登录');
+        });
+      } else {
+        showAuthScreen();
+      }
+    }
+
+    async function handleAuthSubmit(e) {
+      e.preventDefault();
+      showAuthError('');
+
+      const email = document.getElementById('authEmail').value.trim();
+      const password = document.getElementById('authPassword').value;
+      const sbUrl = document.getElementById('sbUrlInput').value.trim();
+      const sbKey = document.getElementById('sbAnonKeyInput').value.trim();
+      const submitBtn = document.getElementById('authSubmitBtn');
+
+      if (!sbUrl || !sbKey) {
+        document.getElementById('sbConfigFields').classList.remove('hidden');
+        showAuthError('请先展开并填写 Supabase 的 Project URL 和 Anon Public Key。');
+        return;
+      }
+
+      const client = initSupabaseClient(sbUrl, sbKey);
+      if (!client) {
+        showAuthError('Supabase 地址或密钥格式无效，请检查后重试。');
+        return;
+      }
+
+      localStorage.setItem(STORAGE_KEYS.SB_URL, sbUrl);
+      localStorage.setItem(STORAGE_KEYS.SB_ANON_KEY, sbKey);
+
+      submitBtn.disabled = true;
+      const originalBtnText = submitBtn.textContent;
+      submitBtn.textContent = authMode === 'LOGIN' ? '正在登录并拉取云端数据...' : '正在注册账号...';
+
+      try {
+        if (authMode === 'LOGIN') {
+          const { data, error } = await client.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          if (data && data.user) {
+            await onCloudAuthenticated(data.user);
+          }
+        } else {
+          const { data, error } = await client.auth.signUp({ email, password });
+          if (error) throw error;
+          if (data && data.session && data.user) {
+            await onCloudAuthenticated(data.user);
+            showToast('注册成功并已自动登录！');
+          } else {
+            showAuthError('注册请求已发送！如果您的 Supabase 开启了邮箱验证，请前往邮箱点击确认链接后再登录。');
+          }
+        }
+      } catch (err) {
+        console.error('Auth error:', err);
+        let msg = err && err.message ? err.message : '登录失败，请检查账号密码或网络';
+        if (msg.includes('Invalid login credentials')) msg = '邮箱或密码错误，请重新输入。';
+        else if (msg.includes('Email not confirmed')) msg = '该邮箱尚未验证，请先到邮箱点击验证链接，或在 Supabase 后台关闭 Confirm email。';
+        else if (msg.includes('User already registered')) msg = '该邮箱已注册，请直接切换到“账号登录”。';
+        showAuthError(msg);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalBtnText;
+      }
+    }
+
+    async function onCloudAuthenticated(user) {
+      currentCloudUser = user;
+      localStorage.removeItem(STORAGE_KEYS.OFFLINE_SKIP_AUTH);
+      hideAuthScreen();
+      await fetchMembershipStatus();
+      updateCloudStatusUI('SYNCING', '正在同步...');
+      await syncFromCloud(true);
+      subscribeCloudRealtime(user.id);
+    }
+
+    // 查询当前账号在 Supabase user_memberships 中的使用期限
+    async function fetchMembershipStatus() {
+      if (!supabaseClient || !currentCloudUser) {
+        currentMembership = { status: 'OFFLINE', plan: 'free', expiresAt: null, isActive: true };
+        updateMembershipUI();
+        return;
+      }
+      try {
+        const { data, error } = await supabaseClient
+          .from(MEMBERSHIP_TABLE)
+          .select('plan, expires_at')
+          .eq('user_id', currentCloudUser.id)
+          .maybeSingle();
+
+        // 若后台尚未建 user_memberships 表，则平滑放行不影响原有同步
+        if (error) {
+          console.warn('未检测到会员表或查询失败，保持兼容放行:', error.message);
+          currentMembership = { status: 'COMPAT', plan: 'compat', expiresAt: null, isActive: true };
+          updateMembershipUI();
+          return;
+        }
+
+        if (!data) {
+          currentMembership = { status: 'EXPIRED', plan: 'free', expiresAt: null, isActive: false };
+        } else if (data.plan === 'lifetime') {
+          currentMembership = { status: 'LIFETIME', plan: 'lifetime', expiresAt: null, isActive: true };
+        } else if (!data.expires_at) {
+          currentMembership = { status: 'ACTIVE', plan: data.plan || 'yearly', expiresAt: null, isActive: true };
+        } else {
+          const expMs = new Date(data.expires_at).getTime();
+          const isActive = expMs > Date.now();
+          currentMembership = {
+            status: isActive ? 'ACTIVE' : 'EXPIRED',
+            plan: data.plan || 'yearly',
+            expiresAt: data.expires_at,
+            isActive
+          };
+        }
+      } catch (err) {
+        currentMembership = { status: 'COMPAT', plan: 'compat', expiresAt: null, isActive: true };
+      }
+      updateMembershipUI();
+    }
+
+    // 一键刷新会员状态（重新从 Supabase 查询 user_memberships 并更新界面与只读状态）
+    async function refreshMembershipStatus() {
+      const feedback = document.getElementById('modalRefreshFeedback');
+      if (!supabaseClient || !currentCloudUser) {
+        if (feedback) {
+          feedback.className = 'text-xs font-semibold px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200';
+          feedback.textContent = '请先登录云端账号后再刷新会员状态';
+        }
+        showToast('请先登录云端账号', '!');
+        return;
+      }
+
+      const modalBtn = document.getElementById('modalRefreshMembershipBtn');
+      const settingsBtn = document.getElementById('settingsRefreshMembershipBtn');
+      const bannerBtn = document.getElementById('bannerRefreshMembershipBtn');
+      const prevModalText = modalBtn ? modalBtn.textContent : '';
+      const prevSettingsText = settingsBtn ? settingsBtn.textContent : '';
+      const prevBannerText = bannerBtn ? bannerBtn.textContent : '';
+
+      if (modalBtn) {
+        modalBtn.disabled = true;
+        modalBtn.textContent = '正在刷新会员状态...';
+      }
+      if (settingsBtn) {
+        settingsBtn.disabled = true;
+        settingsBtn.textContent = '刷新中...';
+      }
+      if (bannerBtn) {
+        bannerBtn.disabled = true;
+        bannerBtn.textContent = '刷新中...';
+      }
+      if (feedback) {
+        feedback.className = 'text-xs font-semibold px-3 py-2 rounded-xl bg-slate-50 text-slate-600 border border-slate-200';
+        feedback.textContent = '正在从 Supabase 查询最新会员期限...';
+      }
+
+      try {
+        await fetchMembershipStatus();
+        if (currentMembership.status === 'EXPIRED') {
+          if (feedback) {
+            feedback.className = 'text-xs font-semibold px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200';
+            feedback.textContent = '当前会员仍为已过期状态，仅可查看历史资料';
+          }
+          showToast('会员状态已刷新：当前仍为已过期（仅可查看）', '!');
+        } else {
+          if (feedback) {
+            feedback.className = 'text-xs font-semibold px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
+            feedback.textContent = '会员状态已刷新并生效，记账功能已恢复！';
+          }
+          showToast('会员状态已刷新并生效！');
+        }
+      } catch (err) {
+        if (feedback) {
+          feedback.className = 'text-xs font-semibold px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200';
+          feedback.textContent = '刷新会员状态失败，请检查网络或稍后重试';
+        }
+        showToast('刷新会员状态失败，请稍后重试', '!');
+      } finally {
+        if (modalBtn) {
+          modalBtn.disabled = false;
+          modalBtn.textContent = prevModalText || '一键刷新会员状态';
+        }
+        if (settingsBtn) {
+          settingsBtn.disabled = false;
+          settingsBtn.textContent = prevSettingsText || '刷新状态';
+        }
+        if (bannerBtn) {
+          bannerBtn.disabled = false;
+          bannerBtn.textContent = prevBannerText || '刷新状态';
+        }
+      }
+    }
+
+    function updateMembershipUI() {
+      const badge = document.getElementById('membershipBadge');
+      const badgeText = document.getElementById('membershipBadgeText');
+      const settingsDesc = document.getElementById('settingsMembershipDesc');
+      const settingsRemaining = document.getElementById('settingsMembershipRemaining');
+      const modalStatus = document.getElementById('modalMembershipStatus');
+      const modalExpiry = document.getElementById('modalMembershipExpiry');
+      const expiredBanner = document.getElementById('membershipExpiredBanner');
+      const expiredBannerDesc = document.getElementById('membershipExpiredBannerDesc');
+
+      if (!currentCloudUser) {
+        if (badge) badge.classList.add('hidden');
+        if (expiredBanner) expiredBanner.classList.add('hidden');
+        if (settingsDesc) settingsDesc.textContent = '未登录云端账号';
+        if (settingsRemaining) {
+          settingsRemaining.textContent = '剩余时间：未登录';
+          settingsRemaining.className = 'text-[11px] font-extrabold text-slate-600 mt-0.5 truncate';
+        }
+        if (modalStatus) modalStatus.textContent = '未登录云端账号';
+        if (modalExpiry) modalExpiry.textContent = '请先登录';
+        return;
+      }
+
+      if (badge) badge.classList.remove('hidden');
+
+      const planLabelMap = {
+        lifetime: '永久会员',
+        yearly: '年度会员',
+        monthly: '月度会员',
+        free: '未开通',
+        compat: '云端已启用'
+      };
+      const planName = planLabelMap[currentMembership.plan] || currentMembership.plan;
+
+      if (currentMembership.status === 'LIFETIME') {
+        if (expiredBanner) expiredBanner.classList.add('hidden');
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-pointer shrink-0';
+        badgeText.textContent = '永久VIP';
+        if (settingsDesc) settingsDesc.textContent = '永久会员 · 云端同步无限期';
+        if (settingsRemaining) {
+          settingsRemaining.textContent = '剩余时间：永久有效';
+          settingsRemaining.className = 'text-[11px] font-extrabold text-emerald-700 mt-0.5 truncate';
+        }
+        if (modalStatus) modalStatus.textContent = '永久会员 (已激活)';
+        if (modalExpiry) modalExpiry.textContent = '永久有效';
+      } else if (currentMembership.status === 'EXPIRED') {
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-500/40 cursor-pointer shrink-0';
+        badgeText.textContent = '已过期';
+        const expDate = currentMembership.expiresAt ? currentMembership.expiresAt.slice(0, 10) : '未开通';
+        if (expiredBanner) expiredBanner.classList.remove('hidden');
+        if (expiredBannerDesc) {
+          expiredBannerDesc.textContent = `到期日期：${expDate}。当前仅可登入查看历史资料，无法记账或修改数据；请在 Supabase 后台修改 user_memberships 的 expires_at 后刷新或同步。`;
+        }
+        if (settingsDesc) settingsDesc.textContent = `已到期 (${expDate}) · 仅可查看`;
+        if (settingsRemaining) {
+          settingsRemaining.textContent = `剩余时间：已过期 (${expDate})`;
+          settingsRemaining.className = 'text-[11px] font-extrabold text-red-700 mt-0.5 truncate';
+        }
+        if (modalStatus) modalStatus.textContent = '会员已过期（仅可查看）';
+        if (modalExpiry) modalExpiry.textContent = expDate;
+      } else if (currentMembership.expiresAt) {
+        if (expiredBanner) expiredBanner.classList.add('hidden');
+        const daysLeft = Math.max(1, Math.ceil((new Date(currentMembership.expiresAt).getTime() - Date.now()) / 86400000));
+        const expDate = currentMembership.expiresAt.slice(0, 10);
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-pointer shrink-0';
+        badgeText.textContent = `VIP ${daysLeft}天`;
+        if (settingsDesc) settingsDesc.textContent = `${planName} · ${expDate} 到期`;
+        if (settingsRemaining) {
+          settingsRemaining.textContent = `剩余时间：${daysLeft} 天`;
+          settingsRemaining.className = 'text-[11px] font-extrabold text-emerald-700 mt-0.5 truncate';
+        }
+        if (modalStatus) modalStatus.textContent = `${planName} (剩 ${daysLeft} 天)`;
+        if (modalExpiry) modalExpiry.textContent = `到期：${expDate}`;
+      } else {
+        if (expiredBanner) expiredBanner.classList.add('hidden');
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-pointer shrink-0';
+        badgeText.textContent = 'VIP';
+        if (settingsDesc) settingsDesc.textContent = '会员状态正常';
+        if (settingsRemaining) {
+          settingsRemaining.textContent = '剩余时间：长期有效';
+          settingsRemaining.className = 'text-[11px] font-extrabold text-amber-950 mt-0.5 truncate';
+        }
+        if (modalStatus) modalStatus.textContent = planName;
+        if (modalExpiry) modalExpiry.textContent = '正常';
+      }
+
+      applyExpiredReadOnlyState();
+    }
+
+    // 检查是否处于会员过期只读状态；若已过期则提示并返回 true
+    function ensureMembershipActive(actionName = '记账或修改数据') {
+      if (currentCloudUser && currentMembership.status === 'EXPIRED') {
+        showToast(`会员已到期，仅可登入查看历史资料，无法进行${actionName}`, '!');
+        return false;
+      }
+      return true;
+    }
+
+    // 根据会员是否过期同步锁定/解锁记账录入区、悬浮按钮及表格增删改按钮
+    function applyExpiredReadOnlyState() {
+      const isExpired = Boolean(currentCloudUser && currentMembership.status === 'EXPIRED');
+      const entrySection = document.getElementById('entrySectionCard');
+      const floatingActions = document.getElementById('floatingEntryActions');
+
+      if (entrySection) {
+        if (isExpired) {
+          entrySection.classList.add('opacity-50', 'pointer-events-none', 'select-none');
+          entrySection.setAttribute('aria-disabled', 'true');
+        } else {
+          entrySection.classList.remove('opacity-50', 'pointer-events-none', 'select-none');
+          entrySection.removeAttribute('aria-disabled');
+        }
+      }
+
+      if (floatingActions) {
+        if (isExpired) floatingActions.classList.add('hidden');
+        else floatingActions.classList.remove('hidden');
+      }
+
+      document.querySelectorAll('.record-edit-btn, .record-delete-btn').forEach(btn => {
+        btn.disabled = isExpired;
+        if (isExpired) {
+          btn.classList.add('opacity-40', 'cursor-not-allowed');
+        } else {
+          btn.classList.remove('opacity-40', 'cursor-not-allowed');
+        }
+      });
+    }
+
+    // 兑换卡密
+    async function handleRedeemCode(e) {
+      e.preventDefault();
+      const input = document.getElementById('redeemCodeInput');
+      const btn = document.getElementById('redeemSubmitBtn');
+      const feedback = document.getElementById('redeemFeedback');
+      const code = (input.value || '').trim().toUpperCase();
+
+      if (!supabaseClient || !currentCloudUser) {
+        feedback.className = 'text-xs font-semibold px-3 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200';
+        feedback.textContent = '请先登录云端账号后再兑换卡密';
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '兑换中...';
+      feedback.classList.add('hidden');
+
+      try {
+        const { data, error } = await supabaseClient.rpc('redeem_membership_code', { input_code: code });
+        if (error) throw error;
+        if (data && data.ok) {
+          feedback.className = 'text-xs font-semibold px-3 py-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200';
+          feedback.textContent = data.message || '兑换成功！会员已生效';
+          input.value = '';
+          await fetchMembershipStatus();
+          showToast('会员兑换成功！');
+        } else {
+          feedback.className = 'text-xs font-semibold px-3 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200';
+          feedback.textContent = (data && data.message) || '兑换失败，请检查卡密';
+        }
+      } catch (err) {
+        feedback.className = 'text-xs font-semibold px-3 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200';
+        feedback.textContent = `兑换出错：${err.message || '请确认已在 Supabase 执行 redeem_membership_code SQL'}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '立即兑换';
+      }
+    }
+
+    // 从 Supabase 拉取当前用户的账本数据
+    async function syncFromCloud(isInitialLogin = false) {
+      if (!supabaseClient || !currentCloudUser) return;
+      updateCloudStatusUI('SYNCING', '同步中...');
+      setSettingsSyncError('');
+
+      try {
+        const { data, error } = await supabaseClient
+          .from(SUPABASE_TABLE)
+          .select('data, updated_at')
+          .eq('user_id', currentCloudUser.id)
+          .maybeSingle();
+
+        if (error) throw error;
+
+        if (data && data.data && Array.isArray(data.data.records)) {
+          const remoteState = data.data;
+          const remoteTime = remoteState.updatedAt || new Date(data.updated_at).getTime() || 0;
+          const localTime = state.updatedAt || 0;
+
+          // 如果云端数据更新，或本地还是空账本，则采用云端数据覆盖刷新界面
+          if (isInitialLogin || remoteTime >= localTime || state.records.length === 0) {
+            isApplyingRemoteData = true;
+            state = {
+              workers: Array.isArray(remoteState.workers) && remoteState.workers.length ? remoteState.workers : ['工人A'],
+              activeWorker: remoteState.activeWorker || (remoteState.workers && remoteState.workers[0]) || '工人A',
+              records: remoteState.records || [],
+              priceBook: remoteState.priceBook || {},
+              currency: remoteState.currency || '€',
+              updatedAt: remoteTime || Date.now()
+            };
+            saveState(true); // 仅写本地缓存，避免回环触发云端写入
+            isApplyingRemoteData = false;
+
+            applyCurrencyUI();
+            renderWorkers();
+            updateModelDatalistAndChips();
+            updateRecentOrdersChips();
+            renderRecords();
+            renderMonthlySummary();
+          } else if (localTime > remoteTime) {
+            // 本地有未上传的新改动，推送到云端
+            await pushToCloudNow();
+          }
+        } else {
+          // 云端尚无该用户记录，将当前本地数据初始化上传到云端
+          await pushToCloudNow();
+        }
+
+        updateCloudStatusUI('SYNCED', '云端已同步');
+        setSettingsSyncError('');
+      } catch (err) {
+        console.error('从云端拉取失败:', err);
+        const detail = formatSupabaseError(err);
+        updateCloudStatusUI('ERROR', '同步失败');
+        setSettingsSyncError(`拉取失败：${detail}`);
+        showToast(`同步失败，请点右上角设置查看详情`, '!');
+      }
+    }
+
+    function setSettingsSyncError(msg) {
+      const box = document.getElementById('settingsSyncErrorBox');
+      if (!box) return;
+      if (!msg) {
+        box.classList.add('hidden');
+        box.textContent = '';
+      } else {
+        box.textContent = msg;
+        box.classList.remove('hidden');
+      }
+    }
+
+    function formatSupabaseError(err) {
+      if (!err) return '未知网络或数据库错误';
+      const parts = [];
+      if (err.code) parts.push(`[${err.code}]`);
+      if (err.message) parts.push(err.message);
+      if (err.details) parts.push(err.details);
+      if (err.hint) parts.push(`提示: ${err.hint}`);
+      return parts.join(' ') || String(err);
+    }
+
+    // 推送最新账本到 Supabase
+    async function pushToCloudNow() {
+      if (!supabaseClient || !currentCloudUser || isApplyingRemoteData) return;
+      if (currentMembership.status === 'EXPIRED') {
+        updateCloudStatusUI('ERROR', '会员已过期');
+        setSettingsSyncError('您的会员使用期限已到期，已暂停云端上传（本地数据仍完整保留）。请在 Supabase 后台延长使用期限。');
+        return;
+      }
+      updateCloudStatusUI('SYNCING', '上传中...');
+
+      try {
+        state.updatedAt = Date.now();
+        localStorage.setItem('shoe_factory_updated_at_v1', String(state.updatedAt));
+
+        const payload = {
+          user_id: currentCloudUser.id,
+          data: {
+            workers: state.workers,
+            activeWorker: state.activeWorker,
+            records: state.records,
+            priceBook: state.priceBook,
+            currency: state.currency,
+            updatedAt: state.updatedAt
+          },
+          updated_at: new Date(state.updatedAt).toISOString()
+        };
+
+        const { error } = await supabaseClient
+          .from(SUPABASE_TABLE)
+          .upsert(payload, { onConflict: 'user_id' });
+
+        if (error) throw error;
+        updateCloudStatusUI('SYNCED', '云端已同步');
+        setSettingsSyncError('');
+      } catch (err) {
+        console.error('上传云端失败:', err);
+        const detail = formatSupabaseError(err);
+        updateCloudStatusUI('ERROR', '上传失败');
+        setSettingsSyncError(`上传失败：${detail}`);
+        showToast(`上传失败，请点右上角设置查看详情`, '!');
+      }
+    }
+
+    function schedulePushToCloud() {
+      if (!supabaseClient || !currentCloudUser || isApplyingRemoteData) return;
+      clearTimeout(cloudPushTimer);
+      cloudPushTimer = setTimeout(() => {
+        pushToCloudNow();
+      }, 300);
+    }
+
+    async function manualSyncFromCloud() {
+      if (!supabaseClient || !currentCloudUser) {
+        showAuthScreen();
+        return;
+      }
+      await syncFromCloud(false);
+      showToast('已与 Supabase 云端完成同步');
+    }
+
+    // 订阅 Realtime 实时变更（多设备同时打开自动秒级刷新）
+    function subscribeCloudRealtime(userId) {
+      if (!supabaseClient) return;
+      if (realtimeChannel) {
+        supabaseClient.removeChannel(realtimeChannel);
+      }
+
+      realtimeChannel = supabaseClient
+        .channel(`book_sync_${userId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: SUPABASE_TABLE,
+            filter: `user_id=eq.${userId}`
+          },
+          (payload) => {
+            const newRow = payload.new;
+            if (!newRow || !newRow.data) return;
+            const remoteState = newRow.data;
+            const remoteTime = remoteState.updatedAt || 0;
+            if (remoteTime > (state.updatedAt || 0)) {
+              isApplyingRemoteData = true;
+              state = {
+                workers: Array.isArray(remoteState.workers) && remoteState.workers.length ? remoteState.workers : ['工人A'],
+                activeWorker: remoteState.activeWorker || (remoteState.workers && remoteState.workers[0]) || '工人A',
+                records: remoteState.records || [],
+                priceBook: remoteState.priceBook || {},
+                currency: remoteState.currency || '€',
+                updatedAt: remoteTime
+              };
+              saveState(true);
+              isApplyingRemoteData = false;
+
+              applyCurrencyUI();
+              renderWorkers();
+              updateModelDatalistAndChips();
+              updateRecentOrdersChips();
+              renderRecords();
+              renderMonthlySummary();
+              updateCloudStatusUI('SYNCED', '云端已同步');
+              showToast('收到其他设备的云端更新');
+            }
+          }
+        )
+        .subscribe();
+    }
+
+    // 初始化加载数据
+    function loadState() {
+      try {
+        const savedWorkers = JSON.parse(localStorage.getItem(STORAGE_KEYS.WORKERS));
+        if (Array.isArray(savedWorkers) && savedWorkers.length > 0) {
+          state.workers = savedWorkers;
+        }
+
+        const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_WORKER);
+        if (savedActive && state.workers.includes(savedActive)) {
+          state.activeWorker = savedActive;
+        } else {
+          state.activeWorker = state.workers[0];
+        }
+
+        const savedRecords = JSON.parse(localStorage.getItem(STORAGE_KEYS.RECORDS));
+        if (Array.isArray(savedRecords)) {
+          state.records = savedRecords;
+        }
+
+        const savedPriceBook = JSON.parse(localStorage.getItem(STORAGE_KEYS.PRICE_BOOK));
+        if (savedPriceBook && typeof savedPriceBook === 'object') {
+          state.priceBook = savedPriceBook;
+        }
+
+        const savedCurrency = localStorage.getItem(STORAGE_KEYS.CURRENCY);
+        if (savedCurrency) {
+          state.currency = savedCurrency;
+        }
+
+        const savedUpdatedAt = Number(localStorage.getItem('shoe_factory_updated_at_v1') || 0);
+        if (savedUpdatedAt) {
+          state.updatedAt = savedUpdatedAt;
+        }
+      } catch (err) {
+        console.error('读取本地存储失败:', err);
+      }
+    }
+
+    // 保存数据到本地存储（并自动同步到云端）
+    function saveState(skipCloudPush = false) {
+      try {
+        if (!skipCloudPush) {
+          state.updatedAt = Date.now();
+          localStorage.setItem('shoe_factory_updated_at_v1', String(state.updatedAt));
+        }
+        localStorage.setItem(STORAGE_KEYS.WORKERS, JSON.stringify(state.workers));
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_WORKER, state.activeWorker);
+        localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(state.records));
+        localStorage.setItem(STORAGE_KEYS.PRICE_BOOK, JSON.stringify(state.priceBook));
+        localStorage.setItem(STORAGE_KEYS.CURRENCY, state.currency);
+
+        if (!skipCloudPush) {
+          schedulePushToCloud();
+        }
+      } catch (err) {
+        showToast('存储空间已满，请尽快导出备份！', '!');
+      }
+    }
+
+    // ==================== 指定文件夹自动备份 JSON ====================
+    function openBackupDB() {
+      return new Promise((resolve, reject) => {
+        if (!('indexedDB' in window)) {
+          reject(new Error('IndexedDB not supported'));
+          return;
+        }
+        const req = indexedDB.open(BACKUP_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) {
+            db.createObjectStore(BACKUP_STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function loadSavedDirectoryHandle() {
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      try {
+        const savedEnabled = localStorage.getItem(STORAGE_KEYS.AUTO_BACKUP_ENABLED);
+        if (savedEnabled !== null) {
+          autoBackupEnabled = savedEnabled === 'true';
+        } else if (isIOS) {
+          // iPhone 每次下载都会弹出系统下载确认框，默认关闭自动弹窗下载以免打断记账（仍可手动备份或随时开启）
+          autoBackupEnabled = false;
+        }
+        const db = await openBackupDB();
+        const handle = await new Promise((resolve, reject) => {
+          const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+          const store = tx.objectStore(BACKUP_STORE_NAME);
+          const getReq = store.get(BACKUP_DIR_KEY);
+          getReq.onsuccess = () => resolve(getReq.result || null);
+          getReq.onerror = () => reject(getReq.error);
+        });
+        targetDirHandle = handle;
+      } catch (err) {
+        targetDirHandle = null;
+      }
+      updateAutoBackupUI();
+    }
+
+    async function saveDirectoryHandleToDB(handle) {
+      try {
+        const db = await openBackupDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(BACKUP_STORE_NAME);
+          const putReq = handle ? store.put(handle, BACKUP_DIR_KEY) : store.delete(BACKUP_DIR_KEY);
+          putReq.onsuccess = () => resolve();
+          putReq.onerror = () => reject(putReq.error);
+        });
+      } catch (err) {
+        console.error('保存文件夹句柄失败:', err);
+      }
+    }
+
+    function updateAutoBackupUI() {
+      const checkbox = document.getElementById('autoBackupEnabledCheckbox');
+      const statusEl = document.getElementById('autoBackupFolderStatus');
+      const clearBtn = document.getElementById('clearBackupDirBtn');
+      const desktopDirRow = document.getElementById('desktopDirPickerRow');
+      const iosTip = document.getElementById('iosBackupTip');
+      const supportsDirPicker = typeof window.showDirectoryPicker === 'function';
+
+      if (desktopDirRow) {
+        if (supportsDirPicker) desktopDirRow.classList.remove('hidden');
+        else desktopDirRow.classList.add('hidden');
+      }
+      if (iosTip) {
+        if (!supportsDirPicker) iosTip.classList.remove('hidden');
+        else iosTip.classList.add('hidden');
+      }
+
+      if (checkbox) checkbox.checked = autoBackupEnabled;
+      if (statusEl) {
+        if (targetDirHandle && targetDirHandle.name) {
+          statusEl.textContent = `已指定文件夹：${targetDirHandle.name}`;
+          statusEl.className = 'text-[11px] text-emerald-700 font-semibold truncate mt-0.5';
+        } else if (autoBackupEnabled) {
+          statusEl.textContent = supportsDirPicker
+            ? '未指定文件夹（保存时将自动下载 JSON）'
+            : '已开启：每次保存记账自动弹出下载 JSON';
+          statusEl.className = 'text-[11px] text-slate-500 truncate mt-0.5';
+        } else {
+          statusEl.textContent = '已关闭保存后自动导出';
+          statusEl.className = 'text-[11px] text-slate-400 truncate mt-0.5';
+        }
+      }
+      if (clearBtn) {
+        if (targetDirHandle) clearBtn.classList.remove('hidden');
+        else clearBtn.classList.add('hidden');
+      }
+    }
+
+    function toggleAutoBackupEnabled(checked) {
+      autoBackupEnabled = Boolean(checked);
+      try {
+        localStorage.setItem(STORAGE_KEYS.AUTO_BACKUP_ENABLED, String(autoBackupEnabled));
+      } catch (err) {}
+      updateAutoBackupUI();
+      showToast(autoBackupEnabled ? '已开启保存后自动备份 JSON' : '已关闭保存后自动备份');
+    }
+
+    async function chooseBackupDirectory() {
+      if (typeof window.showDirectoryPicker !== 'function') {
+        showToast('当前环境不支持直接选文件夹，将自动下载 JSON 文件', '!');
+        return;
+      }
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        targetDirHandle = dirHandle;
+        autoBackupEnabled = true;
+        try {
+          localStorage.setItem(STORAGE_KEYS.AUTO_BACKUP_ENABLED, 'true');
+        } catch (err) {}
+        await saveDirectoryHandleToDB(dirHandle);
+        updateAutoBackupUI();
+        await writeJSONToDirectory(dirHandle);
+        showToast(`已指定文件夹「${dirHandle.name}」并完成备份`);
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        showToast('无法访问所选文件夹，请换一个目录尝试', '!');
+      }
+    }
+
+    async function clearBackupDirectory() {
+      targetDirHandle = null;
+      await saveDirectoryHandleToDB(null);
+      updateAutoBackupUI();
+      showToast('已清除指定文件夹');
+    }
+
+    async function writeJSONToDirectory(dirHandle) {
+      const permission = await dirHandle.queryPermission({ mode: 'readwrite' });
+      if (permission !== 'granted') {
+        const reqPerm = await dirHandle.requestPermission({ mode: 'readwrite' });
+        if (reqPerm !== 'granted') {
+          throw new Error('Permission denied');
+        }
+      }
+      const fileName = `备份_${getDateTimeStr()}.json`;
+      const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(state, null, 2));
+      await writable.close();
+      return fileName;
+    }
+
+    function downloadJSONFile() {
+      const dataStr = JSON.stringify(state, null, 2);
+      const fileName = `备份_${getDateTimeStr()}.json`;
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isStandalone = window.navigator.standalone === true ||
+        window.matchMedia('(display-mode: standalone)').matches;
+
+      if (isIOS) {
+        // iPhone 专用下载：在主屏幕独立模式下使用隐藏 iframe + octet-stream，防止 WebView 直接在当前窗口打开 JSON 文本覆盖记账页
+        const dataUri = 'data:application/octet-stream;charset=utf-8,' + encodeURIComponent(dataStr);
+        if (isStandalone) {
+          let iframe = document.getElementById('iosHiddenDownloadFrame');
+          if (!iframe) {
+            iframe = document.createElement('iframe');
+            iframe.id = 'iosHiddenDownloadFrame';
+            iframe.style.display = 'none';
+            document.body.appendChild(iframe);
+          }
+          iframe.src = dataUri;
+          return;
+        }
+
+        const blob = new Blob([dataStr], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        link.target = '_self';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          URL.revokeObjectURL(url);
+        }, 20000);
+        return;
+      }
+
+      const blob = new Blob([dataStr], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 15000);
+    }
+
+    let autoBackupTimer = null;
+    function triggerAutoBackupJSON() {
+      if (!autoBackupEnabled) return;
+      clearTimeout(autoBackupTimer);
+      if (targetDirHandle) {
+        writeJSONToDirectory(targetDirHandle).catch(err => {
+          console.warn('写入指定文件夹失败，降级为下载文件:', err);
+          downloadJSONFile();
+        });
+        return;
+      }
+      downloadJSONFile();
+    }
+
+    // 获取今日 YYYY-MM-DD 字符串
+    function getTodayStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    // 获取当前日期加时间 YYYY-MM-DD_HH-mm-ss 字符串（用于文件命名）
+    function getDateTimeStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      return `${y}-${m}-${d}_${hh}-${mm}-${ss}`;
+    }
+
+    // ==================== 页面初始化 ====================
+    window.onload = async function () {
+      loadState();
+      loadSavedDirectoryHandle();
+      const todayStr = getTodayStr();
+      const currentMonthStr = todayStr.slice(0, 7);
+      document.getElementById('entryDate').value = todayStr;
+      document.getElementById('filterCustomMonth').value = currentMonthStr;
+      document.getElementById('monthlyTargetMonth').value = currentMonthStr;
+
+      applyCurrencyUI();
+      renderWorkers();
+      updateModelDatalistAndChips();
+      updateRecentOrdersChips();
+      renderRecords();
+      renderMonthlySummary();
+
+      // 检查是否已配置 Supabase 并恢复登录会话
+      const { url, key } = getSavedSupabaseConfig();
+
+      if (url && key) {
+        const client = initSupabaseClient(url, key);
+        if (client) {
+          try {
+            const { data } = await client.auth.getSession();
+            if (data && data.session && data.session.user) {
+              await onCloudAuthenticated(data.session.user);
+              return;
+            }
+          } catch (err) {
+            console.warn('恢复云端会话失败:', err);
+          }
+        }
+      }
+
+      showAuthScreen();
+    };
+
+    // ==================== 主视图标签页切换 ====================
+    function switchMainTab(tab) {
+      currentMainTab = tab;
+      const btnRecords = document.getElementById('tabBtnRecords');
+      const btnMonthly = document.getElementById('tabBtnMonthly');
+      const secRecords = document.getElementById('sectionRecordsView');
+      const secMonthly = document.getElementById('sectionMonthlyView');
+
+      if (tab === 'records') {
+        btnRecords.className = 'py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        btnMonthly.className = 'py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        secRecords.classList.remove('hidden');
+        secMonthly.classList.add('hidden');
+        renderRecords();
+      } else {
+        btnMonthly.className = 'py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        btnRecords.className = 'py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        secMonthly.classList.remove('hidden');
+        secRecords.classList.add('hidden');
+        renderMonthlySummary();
+      }
+    }
+
+    // ==================== 货币显示更新 ====================
+    function setCurrency(symbol) {
+      state.currency = symbol;
+      saveState();
+      applyCurrencyUI();
+      renderRecords();
+      renderMonthlySummary();
+      renderPriceBookList();
+      showToast(`货币单位已切换为 ${symbol}`);
+    }
+
+    function applyCurrencyUI() {
+      document.querySelectorAll('.currency-symbol').forEach(el => {
+        el.textContent = state.currency;
+      });
+      document.querySelectorAll('.currency-btn').forEach(btn => {
+        if (btn.dataset.curr === state.currency) {
+          btn.classList.add('bg-blue-600', 'text-white', 'border-blue-600');
+          btn.classList.remove('bg-slate-50', 'text-slate-700', 'border-slate-300');
+        } else {
+          btn.classList.remove('bg-blue-600', 'text-white', 'border-blue-600');
+          btn.classList.add('bg-slate-50', 'text-slate-700', 'border-slate-300');
+        }
+      });
+    }
+
+    // ==================== 工人管理与切换 ====================
+    function renderWorkers() {
+      const workerSelect = document.getElementById('activeWorkerSelect');
+      if (workerSelect) {
+        workerSelect.innerHTML = '';
+        state.workers.forEach(w => {
+          const opt = document.createElement('option');
+          opt.value = w;
+          opt.textContent = w;
+          if (w === state.activeWorker) {
+            opt.selected = true;
+          }
+          workerSelect.appendChild(opt);
+        });
+      }
+
+      // 同步更新表单底部的“当前工人”显示
+      const activeWorkerDisplay = document.getElementById('formActiveWorkerDisplay');
+      if (activeWorkerDisplay) {
+        activeWorkerDisplay.textContent = state.activeWorker || '未选择';
+      }
+
+      // 2. 更新筛选下拉框 & 月度单人趋势下拉框
+      const filterSelect = document.getElementById('filterWorker');
+      const monthlyWorkerSelect = document.getElementById('monthlyTargetWorker');
+      const monthlyByMonthWorkerFilter = document.getElementById('monthlyByMonthWorkerFilter');
+      const currentFilter = filterSelect.value;
+      const currentMonthlyWorker = monthlyWorkerSelect ? monthlyWorkerSelect.value : '';
+      const currentByMonthWorker = monthlyByMonthWorkerFilter ? monthlyByMonthWorkerFilter.value : 'ALL';
+
+      filterSelect.innerHTML = '<option value="ALL">全部工人</option>';
+      if (monthlyByMonthWorkerFilter) monthlyByMonthWorkerFilter.innerHTML = '<option value="ALL">全厂工人</option>';
+      if (monthlyWorkerSelect) monthlyWorkerSelect.innerHTML = '';
+
+      // 合并工人列表与历史记录中出现过的工人名字，防止重命名/删除后漏统计
+      const allKnownWorkers = Array.from(new Set([...state.workers, ...state.records.map(r => r.worker)]));
+
+      allKnownWorkers.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w;
+        opt.textContent = w;
+        filterSelect.appendChild(opt);
+
+        if (monthlyByMonthWorkerFilter) {
+          const optByMonth = document.createElement('option');
+          optByMonth.value = w;
+          optByMonth.textContent = w;
+          monthlyByMonthWorkerFilter.appendChild(optByMonth);
+        }
+
+        if (monthlyWorkerSelect) {
+          const opt2 = document.createElement('option');
+          opt2.value = w;
+          opt2.textContent = w;
+          monthlyWorkerSelect.appendChild(opt2);
+        }
+      });
+
+      if ([...filterSelect.options].some(o => o.value === currentFilter)) {
+        filterSelect.value = currentFilter;
+      }
+      if (monthlyByMonthWorkerFilter && [...monthlyByMonthWorkerFilter.options].some(o => o.value === currentByMonthWorker)) {
+        monthlyByMonthWorkerFilter.value = currentByMonthWorker;
+      }
+      if (monthlyWorkerSelect && allKnownWorkers.length > 0) {
+        if (allKnownWorkers.includes(currentMonthlyWorker)) {
+          monthlyWorkerSelect.value = currentMonthlyWorker;
+        } else {
+          monthlyWorkerSelect.value = state.activeWorker || allKnownWorkers[0];
+        }
+      }
+
+      renderWorkerManageList();
+    }
+
+    function selectActiveWorker(worker) {
+      state.activeWorker = worker;
+      saveState();
+      renderWorkers();
+    }
+
+    function handleAddWorker(e) {
+      e.preventDefault();
+      if (!ensureMembershipActive('添加工人')) return;
+      const input = document.getElementById('newWorkerName');
+      const name = input.value.trim();
+      if (!name) return;
+      if (state.workers.includes(name)) {
+        showToast('该工人已存在', '!');
+        return;
+      }
+      state.workers.push(name);
+      state.activeWorker = name;
+      input.value = '';
+      saveState();
+      renderWorkers();
+      showToast(`已添加工人：${name}`);
+    }
+
+    function deleteWorker(worker) {
+      if (!ensureMembershipActive('删除工人')) return;
+      if (state.workers.length <= 1) {
+        showToast('至少需要保留一名工人', '!');
+        return;
+      }
+      openConfirm(`删除工人 "${worker}"`, '删除后不会删除其历史记账记录，确定继续吗？', () => {
+        state.workers = state.workers.filter(w => w !== worker);
+        if (state.activeWorker === worker) {
+          state.activeWorker = state.workers[0];
+        }
+        saveState();
+        renderWorkers();
+        showToast(`已移除工人：${worker}`);
+      });
+    }
+
+    function renderWorkerManageList() {
+      const list = document.getElementById('workerManageList');
+      list.innerHTML = '';
+      state.workers.forEach(w => {
+        const item = document.createElement('div');
+        item.className = 'flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200';
+        item.innerHTML = `
+          <span class="font-bold text-sm text-slate-800">${escapeHTML(w)}</span>
+          <button type="button" onclick="deleteWorker('${escapeJS(w)}')" class="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-lg transition">
+            删除
+          </button>
+        `;
+        list.appendChild(item);
+      });
+    }
+
+    // ==================== 核心功能：型号价格自动记忆与调用 ====================
+    function getAllKnownModels() {
+      const map = new Map();
+      // 1. 优先加入价格库中的型号及单价
+      Object.keys(state.priceBook).forEach(m => {
+        if (m && m.trim()) {
+          map.set(m.trim(), state.priceBook[m]);
+        }
+      });
+      // 2. 补充历史记账记录中出现过的型号（即使尚未设置单价也能在下拉菜单中显示）
+      state.records.forEach(r => {
+        const m = (r.model || '').trim();
+        if (m && !map.has(m)) {
+          const hasPrice = r.price !== null && r.price !== undefined && r.price !== '';
+          map.set(m, hasPrice ? r.price : null);
+        }
+      });
+      return Array.from(map.entries()).map(([model, price]) => ({ model, price }));
+    }
+
+    function openModelDropdown(inputEl) {
+      const rowEl = inputEl.closest('.entry-row');
+      if (!rowEl) return;
+      const dropdown = rowEl.querySelector('.row-model-dropdown');
+      if (!dropdown) return;
+
+      // 关闭其他行的下拉菜单
+      document.querySelectorAll('.row-model-dropdown').forEach(el => {
+        if (el !== dropdown) el.classList.add('hidden');
+      });
+
+      const keyword = inputEl.value.trim().toLowerCase();
+      const allModels = getAllKnownModels();
+      const matched = keyword
+        ? allModels.filter(item => item.model.toLowerCase().includes(keyword))
+        : allModels;
+
+      if (matched.length === 0) {
+        dropdown.classList.add('hidden');
+        return;
+      }
+
+      dropdown.innerHTML = '';
+      matched.forEach(item => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-full px-2.5 py-2 text-left hover:bg-blue-50 active:bg-blue-100 flex items-center justify-between gap-1 text-xs transition cursor-pointer';
+        const priceHtml = (item.price !== null && item.price !== undefined)
+          ? `<span class="font-bold text-amber-700 shrink-0">${state.currency}${item.price}</span>`
+          : `<span class="text-[10px] text-slate-400 shrink-0">待定价</span>`;
+        btn.innerHTML = `
+          <span class="font-bold text-slate-900 truncate">${escapeHTML(item.model)}</span>
+          ${priceHtml}
+        `;
+        // 使用 mousedown / touchstart 抢在 blur 之前触发选中
+        const selectItem = (ev) => {
+          ev.preventDefault();
+          inputEl.value = item.model;
+          handleRowModelInput(inputEl);
+          dropdown.classList.add('hidden');
+          const pairsInput = rowEl.querySelector('.row-pairs');
+          if (pairsInput) pairsInput.focus();
+        };
+        btn.addEventListener('mousedown', selectItem);
+        btn.addEventListener('touchstart', selectItem, { passive: false });
+        dropdown.appendChild(btn);
+      });
+
+      dropdown.classList.remove('hidden');
+    }
+
+    function closeModelDropdownDelayed(inputEl) {
+      const rowEl = inputEl.closest('.entry-row');
+      if (!rowEl) return;
+      const dropdown = rowEl.querySelector('.row-model-dropdown');
+      if (!dropdown) return;
+      setTimeout(() => {
+        dropdown.classList.add('hidden');
+      }, 180);
+    }
+
+    function handleRowModelInput(inputEl) {
+      const rowEl = inputEl.closest('.entry-row');
+      if (!rowEl) return;
+      const modelKey = inputEl.value.trim();
+      const priceInput = rowEl.querySelector('.row-price');
+      const badge = rowEl.querySelector('.row-auto-price-badge');
+
+      if (!modelKey) {
+        badge.classList.add('hidden');
+        return;
+      }
+
+      // 精确匹配（忽略大小写）
+      const matchedKey = Object.keys(state.priceBook).find(
+        k => k.toLowerCase() === modelKey.toLowerCase()
+      );
+
+      if (matchedKey !== undefined) {
+        priceInput.value = state.priceBook[matchedKey];
+        badge.classList.remove('hidden');
+        updateLiveSubtotal();
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function updateModelDatalistAndChips() {
+      const datalist = document.getElementById('modelDatalist');
+      const allModels = getAllKnownModels();
+      const pricedModels = Object.keys(state.priceBook);
+
+      document.getElementById('priceBookCountBadge').textContent = pricedModels.length;
+
+      datalist.innerHTML = '';
+      allModels.forEach(item => {
+        const opt = document.createElement('option');
+        opt.value = item.model;
+        opt.label = (item.price !== null && item.price !== undefined) ? `单价: ${state.currency}${item.price}` : '待定价';
+        datalist.appendChild(opt);
+      });
+
+      // 为每一行的常用型号快捷标签渲染（最多6个）
+      document.querySelectorAll('.quick-models-chips').forEach(chipsContainer => {
+        chipsContainer.innerHTML = '';
+        allModels.slice(-6).reverse().forEach(item => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.onclick = () => {
+            const rowEl = chipsContainer.closest('.entry-row');
+            const modelInput = rowEl.querySelector('.row-model');
+            modelInput.value = item.model;
+            handleRowModelInput(modelInput);
+            rowEl.querySelector('.row-pairs').focus();
+          };
+          chip.className = 'shrink-0 text-[11px] px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-medium transition';
+          chip.textContent = (item.price !== null && item.price !== undefined)
+            ? `${item.model} (${state.currency}${item.price})`
+            : item.model;
+          chipsContainer.appendChild(chip);
+        });
+      });
+    }
+
+    function updateRecentOrdersChips() {
+      const recentOrders = [];
+      for (const r of state.records) {
+        if (r.orderNo && !recentOrders.includes(r.orderNo)) {
+          recentOrders.push(r.orderNo);
+          if (recentOrders.length >= 4) break;
+        }
+      }
+      document.querySelectorAll('.recent-orders-chips').forEach(container => {
+        container.innerHTML = '';
+        recentOrders.forEach(ord => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.onclick = () => {
+            const rowEl = container.closest('.entry-row');
+            rowEl.querySelector('.row-order').value = ord;
+            rowEl.querySelector('.row-model').focus();
+          };
+          chip.className = 'shrink-0 text-[11px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition';
+          chip.textContent = ord;
+          container.appendChild(chip);
+        });
+      });
+    }
+
+    function updateRecentOrdersChips() {
+      const container = document.getElementById('recentOrdersChips');
+      const recentOrders = [];
+      for (const r of state.records) {
+        if (r.orderNo && !recentOrders.includes(r.orderNo)) {
+          recentOrders.push(r.orderNo);
+          if (recentOrders.length >= 4) break;
+        }
+      }
+      container.innerHTML = '';
+      recentOrders.forEach(ord => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.onclick = () => {
+          document.getElementById('inputOrderNo').value = ord;
+          document.getElementById('inputModel').focus();
+        };
+        chip.className = 'shrink-0 text-[11px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition';
+        chip.textContent = ord;
+        container.appendChild(chip);
+      });
+    }
+
+    // 型号价格库弹窗增删改
+    function handleAddModelPrice(e) {
+      e.preventDefault();
+      if (!ensureMembershipActive('添加或修改型号单价')) return;
+      const model = document.getElementById('newBookModel').value.trim();
+      const price = parseFloat(document.getElementById('newBookPrice').value);
+      if (!model || isNaN(price) || price < 0) return;
+
+      state.priceBook[model] = price;
+      const backfilledCount = backfillUnpricedRecords(model, price);
+      saveState();
+      updateModelDatalistAndChips();
+      renderPriceBookList();
+      renderRecords();
+      renderMonthlySummary();
+      document.getElementById('newBookModel').value = '';
+      document.getElementById('newBookPrice').value = '';
+      if (backfilledCount > 0) {
+        showToast(`已保存 ${model} 单价 ${state.currency}${price}，并自动补全 ${backfilledCount} 条待定价记录`);
+      } else {
+        showToast(`已保存型号 ${model} 单价 ${state.currency}${price}`);
+      }
+    }
+
+    // 自动回填同型号未定价的历史记录
+    function backfillUnpricedRecords(model, price) {
+      if (!model || price === null || price === undefined || isNaN(price) || price < 0) return 0;
+      const targetKey = model.trim().toLowerCase();
+      let updatedCount = 0;
+      state.records.forEach(r => {
+        const isUnpriced = r.price === null || r.price === undefined || r.price === '';
+        if (isUnpriced && (r.model || '').trim().toLowerCase() === targetKey) {
+          r.price = price;
+          r.subtotal = Number((r.pairs * price).toFixed(4));
+          updatedCount++;
+        }
+      });
+      return updatedCount;
+    }
+
+    function deleteModelFromBook(model) {
+      if (!ensureMembershipActive('删除型号单价')) return;
+      openConfirm(`删除型号 "${model}"`, '删除后下次输入该型号将不再自动填充单价，确定删除吗？', () => {
+        delete state.priceBook[model];
+        saveState();
+        updateModelDatalistAndChips();
+        renderPriceBookList();
+        showToast(`已删除型号 ${model}`);
+      });
+    }
+
+    function renderPriceBookList() {
+      const container = document.getElementById('priceBookListContainer');
+      const keyword = (document.getElementById('searchPriceBookInput').value || '').trim().toLowerCase();
+      const models = Object.keys(state.priceBook).filter(m => m.toLowerCase().includes(keyword));
+
+      if (models.length === 0) {
+        container.innerHTML = `<p class="text-center text-xs text-slate-400 py-8">暂无保存的型号单价</p>`;
+        return;
+      }
+
+      container.innerHTML = '';
+      models.forEach(m => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200';
+        row.innerHTML = `
+          <div>
+            <div class="font-bold text-sm text-slate-900">${escapeHTML(m)}</div>
+            <div class="text-xs text-amber-700 font-semibold">默认单价：${state.currency}${state.priceBook[m]}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="useModelFromBook('${escapeJS(m)}')" class="px-2.5 py-1.5 text-xs font-bold bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg">
+              选用
+            </button>
+            <button type="button" onclick="deleteModelFromBook('${escapeJS(m)}')" class="px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg">
+              删除
+            </button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function useModelFromBook(model) {
+      closeModal('priceBookModal');
+      const firstRow = document.querySelector('#entryRowsContainer .entry-row');
+      if (!firstRow) return;
+      const input = firstRow.querySelector('.row-model');
+      input.value = model;
+      handleRowModelInput(input);
+      firstRow.querySelector('.row-pairs').focus();
+    }
+
+    // ==================== 多条记账行增删与实时计算 ====================
+    function addEntryRow(defaultOrderNo = '') {
+      if (!ensureMembershipActive('新增记账行')) return;
+      const container = document.getElementById('entryRowsContainer');
+      const existingRows = container.querySelectorAll('.entry-row');
+      const inheritedOrderNo = defaultOrderNo || '';
+
+      const rowDiv = document.createElement('div');
+      rowDiv.className = 'entry-row bg-slate-50/70 px-2.5 py-1.5 rounded-xl border border-slate-200/80 space-y-0.5';
+      rowDiv.innerHTML = `
+        <div class="flex items-center justify-end h-3 leading-none overflow-hidden">
+          <button type="button" onclick="removeEntryRow(this)" class="remove-row-btn text-[10px] font-semibold text-red-500 hover:text-red-700 px-1 py-0 h-3 leading-3 rounded hover:bg-red-50 transition cursor-pointer">
+            删除此条
+          </button>
+        </div>
+        <div class="grid grid-cols-12 gap-1.5 sm:gap-2.5">
+          <div class="col-span-3 min-w-0">
+            <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单号</label>
+            <input type="text" placeholder="可不填" autocomplete="off"
+              class="row-order w-full px-2 sm:px-2.5 py-2 text-xs sm:text-sm font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+            <div class="recent-orders-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
+          </div>
+
+          <div class="col-span-5 min-w-0 relative">
+            <div class="flex items-center justify-between mb-1 gap-0.5">
+              <label class="block text-[11px] sm:text-xs font-bold text-slate-700 truncate">型号 <span class="text-red-500">*</span></label>
+              <span class="row-auto-price-badge hidden text-[9px] font-bold bg-emerald-100 text-emerald-700 px-1 py-0.2 rounded shrink-0">已匹配</span>
+            </div>
+            <input type="text" list="modelDatalist" required placeholder="输入型号" autocomplete="off"
+              onfocus="openModelDropdown(this)"
+              oninput="handleRowModelInput(this); openModelDropdown(this)"
+              onblur="closeModelDropdownDelayed(this)"
+              class="row-model w-full px-2 sm:px-2.5 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+            <div class="row-model-dropdown hidden absolute left-0 right-0 top-[68px] z-30 bg-white border border-slate-300 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100"></div>
+            <div class="quick-models-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
+          </div>
+
+          <div class="col-span-2 min-w-0">
+            <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">数量 <span class="text-red-500">*</span></label>
+            <input type="number" step="any" min="0.01" required placeholder="双数"
+              oninput="updateLiveSubtotal()"
+              class="row-pairs w-full px-1.5 sm:px-2 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+          </div>
+
+          <div class="col-span-2 min-w-0">
+            <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单价(<span class="currency-symbol">${state.currency}</span>)</label>
+            <input type="number" step="any" min="0" placeholder="可空"
+              oninput="updateLiveSubtotal()"
+              class="row-price w-full px-1.5 sm:px-2 py-2 text-xs sm:text-sm font-bold text-amber-700 bg-amber-50/60 border border-amber-300 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition">
+          </div>
+        </div>
+      `;
+
+      rowDiv.querySelector('.row-order').value = inheritedOrderNo;
+      container.appendChild(rowDiv);
+
+      refreshEntryRowsUI();
+      updateModelDatalistAndChips();
+      updateRecentOrdersChips();
+      updateLiveSubtotal();
+      rowDiv.querySelector('.row-order').focus();
+    }
+
+    // 删除指定记账行并刷新序号与合计
+    function removeEntryRow(btnEl) {
+      const container = document.getElementById('entryRowsContainer');
+      const rows = container.querySelectorAll('.entry-row');
+      if (rows.length <= 1) {
+        showToast('至少需要保留一条记账', '!');
+        return;
+      }
+      const targetRow = btnEl.closest('.entry-row');
+      if (targetRow) {
+        targetRow.remove();
+      }
+      refreshEntryRowsUI();
+      updateLiveSubtotal();
+    }
+
+    // 刷新所有记账行的编号与“删除此条”按钮显示状态
+    function refreshEntryRowsUI() {
+      const rows = document.querySelectorAll('#entryRowsContainer .entry-row');
+      rows.forEach((row) => {
+        const delBtn = row.querySelector('.remove-row-btn');
+        if (delBtn) {
+          if (rows.length > 1) {
+            delBtn.classList.remove('hidden');
+          } else {
+            delBtn.classList.add('hidden');
+          }
+        }
+      });
+      const countEl = document.getElementById('entryRowCountDisplay');
+      if (countEl) countEl.textContent = rows.length;
+      const saveBtnText = document.getElementById('saveRecordsBtnText');
+      if (saveBtnText) {
+        saveBtnText.textContent = '保存';
+      }
+      const floatingSaveBtn = document.getElementById('floatingSaveBtn');
+      if (floatingSaveBtn) {
+        floatingSaveBtn.title = rows.length > 1 ? `保存全部 (${rows.length}条)` : '保存记账';
+      }
+    }
+
+    // 实时计算所有记账行的合计小计
+    function updateLiveSubtotal() {
+      const rows = document.querySelectorAll('#entryRowsContainer .entry-row');
+      let total = 0;
+      rows.forEach(row => {
+        const pairs = parseFloat(row.querySelector('.row-pairs')?.value) || 0;
+        const rawPrice = row.querySelector('.row-price')?.value;
+        const price = (rawPrice !== undefined && String(rawPrice).trim() !== '') ? (parseFloat(rawPrice) || 0) : 0;
+        total += pairs * price;
+      });
+      document.getElementById('liveSubtotal').textContent = total.toFixed(2);
+    }
+
+    // 保存全部记账记录并自动按行复制到剪贴板
+    function handleSaveRecord(e) {
+      e.preventDefault();
+      if (!ensureMembershipActive('保存记账')) return;
+      if (!state.activeWorker) {
+        showToast('请先选择一位记账工人', '!');
+        return;
+      }
+
+      const date = document.getElementById('entryDate').value || getTodayStr();
+      const rows = Array.from(document.querySelectorAll('#entryRowsContainer .entry-row'));
+      if (rows.length === 0) return;
+
+      const parsedItems = [];
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const orderNo = (row.querySelector('.row-order')?.value || '').trim();
+        const model = (row.querySelector('.row-model')?.value || '').trim();
+        const pairs = parseFloat(row.querySelector('.row-pairs')?.value);
+        const rawPrice = (row.querySelector('.row-price')?.value || '').trim();
+        const hasPrice = rawPrice !== '';
+        const price = hasPrice ? parseFloat(rawPrice) : null;
+
+        if (!model || isNaN(pairs) || pairs <= 0 || (hasPrice && (isNaN(price) || price < 0))) {
+          showToast(`第 ${i + 1} 条记账信息不完整或无效`, '!');
+          if (!model) row.querySelector('.row-model')?.focus();
+          else if (isNaN(pairs) || pairs <= 0) row.querySelector('.row-pairs')?.focus();
+          else row.querySelector('.row-price')?.focus();
+          return;
+        }
+        parsedItems.push({ orderNo, model, pairs, hasPrice, price });
+      }
+
+      let backfilledCount = 0;
+      const copyLines = [];
+
+      parsedItems.forEach(item => {
+        if (item.hasPrice) {
+          state.priceBook[item.model] = item.price;
+          backfilledCount += backfillUnpricedRecords(item.model, item.price);
+        }
+
+        const newRecord = {
+          id: 'rec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          date,
+          worker: state.activeWorker,
+          orderNo: item.orderNo,
+          model: item.model,
+          pairs: item.pairs,
+          price: item.price,
+          subtotal: item.hasPrice ? Number((item.pairs * item.price).toFixed(4)) : 0,
+          createdAt: Date.now()
+        };
+
+        state.records.unshift(newRecord);
+
+        const orderDisplay = item.orderNo ? item.orderNo : '----';
+        const line = [orderDisplay, item.model, `${item.pairs}P`, item.hasPrice ? item.price : '']
+          .filter(v => v !== undefined && v !== null && String(v).trim() !== '')
+          .join('/');
+        copyLines.push(line);
+      });
+
+      saveState();
+      triggerAutoBackupJSON();
+
+      // 重置为单行干净表单，并聚焦到单号输入框方便输入
+      const container = document.getElementById('entryRowsContainer');
+      const allRows = container.querySelectorAll('.entry-row');
+      for (let i = 1; i < allRows.length; i++) {
+        allRows[i].remove();
+      }
+      const firstRow = container.querySelector('.entry-row');
+      firstRow.querySelector('.row-order').value = '';
+      firstRow.querySelector('.row-model').value = '';
+      firstRow.querySelector('.row-pairs').value = '';
+      firstRow.querySelector('.row-price').value = '';
+      firstRow.querySelector('.row-auto-price-badge')?.classList.add('hidden');
+      refreshEntryRowsUI();
+      updateModelDatalistAndChips();
+      updateRecentOrdersChips();
+      updateLiveSubtotal();
+      renderRecords();
+      renderMonthlySummary();
+
+      const textToCopy = copyLines.join('\n');
+      let copied = false;
+      const textarea = document.createElement('textarea');
+      textarea.value = textToCopy;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch (err) {
+        copied = false;
+      }
+      document.body.removeChild(textarea);
+
+      firstRow.querySelector('.row-order').focus();
+
+      if (backfilledCount > 0) {
+        showToast(`已保存 ${parsedItems.length} 条并补全 ${backfilledCount} 条待定价记录`);
+      } else if (copied) {
+        showToast(parsedItems.length > 1 ? `已保存并复制 ${parsedItems.length} 条记账` : `已保存并复制：${textToCopy}`);
+      } else {
+        showToast(`已成功记账 ${parsedItems.length} 条记录`);
+      }
+    }
+
+    // ==================== 记录筛选、统计与渲染 ====================
+    function handlePeriodChange() {
+      const period = document.getElementById('filterPeriod').value;
+      const customWrapper = document.getElementById('customMonthWrapper');
+      const searchWrapper = document.getElementById('searchInputWrapper');
+
+      if (period === 'CUSTOM_MONTH') {
+        customWrapper.classList.remove('hidden');
+        searchWrapper.classList.remove('sm:col-span-2');
+        searchWrapper.classList.add('sm:col-span-1');
+      } else {
+        customWrapper.classList.add('hidden');
+        searchWrapper.classList.remove('sm:col-span-1');
+        searchWrapper.classList.add('sm:col-span-2');
+      }
+      renderRecords();
+    }
+
+    function getFilteredRecords() {
+      const workerFilter = document.getElementById('filterWorker').value;
+      const periodFilter = document.getElementById('filterPeriod').value;
+      const customMonth = document.getElementById('filterCustomMonth').value;
+      const searchKeyword = document.getElementById('filterSearch').value.trim().toLowerCase();
+
+      const todayStr = getTodayStr();
+      const thisMonthStr = todayStr.slice(0, 7);
+
+      // 计算上月 YYYY-MM
+      const now = new Date();
+      const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastMonthStr = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+      return state.records.filter(r => {
+        // 工人过滤
+        if (workerFilter !== 'ALL' && r.worker !== workerFilter) return false;
+
+        // 时间范围过滤
+        if (periodFilter === 'TODAY' && r.date !== todayStr) return false;
+        if (periodFilter === 'THIS_MONTH' && !r.date.startsWith(thisMonthStr)) return false;
+        if (periodFilter === 'LAST_MONTH' && !r.date.startsWith(lastMonthStr)) return false;
+        if (periodFilter === 'CUSTOM_MONTH' && customMonth && !r.date.startsWith(customMonth)) return false;
+
+        // 关键字过滤（单号或型号）
+        if (searchKeyword) {
+          const matchOrder = (r.orderNo || '').toLowerCase().includes(searchKeyword);
+          const matchModel = (r.model || '').toLowerCase().includes(searchKeyword);
+          if (!matchOrder && !matchModel) return false;
+        }
+
+        return true;
+      }).sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    function renderRecords() {
+      const filtered = getFilteredRecords();
+      const tbody = document.getElementById('recordsTableBody');
+      const tfoot = document.getElementById('recordsTableFoot');
+      const emptyState = document.getElementById('emptyState');
+
+      let totalPairs = 0;
+      let totalAmount = 0;
+
+      tbody.innerHTML = '';
+
+      if (filtered.length === 0) {
+        emptyState.classList.remove('hidden');
+        tfoot.classList.add('hidden');
+      } else {
+        emptyState.classList.add('hidden');
+        tfoot.classList.remove('hidden');
+        filtered.forEach(r => {
+          const hasPrice = r.price !== null && r.price !== undefined && r.price !== '';
+          const sub = hasPrice ? r.pairs * r.price : 0;
+          totalPairs += r.pairs;
+          totalAmount += sub;
+
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50 transition';
+          tr.innerHTML = `
+            <td class="py-2.5 px-2 text-xs sm:text-sm text-slate-600 whitespace-nowrap">${r.date.slice(5)}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm font-semibold text-slate-800 whitespace-nowrap">${escapeHTML(r.worker)}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm text-slate-600">${escapeHTML(r.orderNo || '-')}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm font-bold text-slate-900">${escapeHTML(r.model)}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm font-semibold text-right num">${r.pairs}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm ${hasPrice ? 'text-slate-600' : 'text-amber-600 font-semibold'} text-right num">${hasPrice ? `${state.currency}${r.price}` : '待定价'}</td>
+            <td class="py-2.5 px-2 text-xs sm:text-sm font-bold ${hasPrice ? 'text-blue-700' : 'text-slate-400'} text-right num">${hasPrice ? `${state.currency}${sub.toFixed(2)}` : '-'}</td>
+            <td class="py-2.5 px-2 text-center whitespace-nowrap no-print">
+              <button onclick="copyRecord('${r.id}')" class="text-xs font-semibold text-emerald-600 hover:bg-emerald-50 px-1.5 py-1 rounded">复制</button>
+              <button onclick="openEditRecord('${r.id}')" class="record-edit-btn text-xs text-slate-500 hover:text-blue-600 px-1.5 py-1 rounded">改</button>
+              <button onclick="deleteRecord('${r.id}')" class="record-delete-btn text-xs text-slate-400 hover:text-red-600 px-1.5 py-1 rounded">删</button>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+
+      // 更新统计卡片与表尾合计
+      const formattedPairs = Number(totalPairs.toFixed(2));
+      const formattedAmount = totalAmount.toFixed(2);
+      document.getElementById('summaryTotalPairs').textContent = formattedPairs;
+      document.getElementById('summaryTotalAmount').textContent = formattedAmount;
+      document.getElementById('footTotalPairs').textContent = formattedPairs;
+      document.getElementById('footTotalAmount').textContent = `${state.currency}${formattedAmount}`;
+      applyExpiredReadOnlyState();
+    }
+    // 复制单条记录：单号 型号 双数P [单价]
+    function copyRecord(id) {
+      const rec = state.records.find(r => r.id === id);
+      if (!rec) return;
+
+      const hasPrice = rec.price !== null && rec.price !== undefined && rec.price !== '';
+      const orderDisplay = rec.orderNo ? rec.orderNo : '----';
+      const textToCopy = [orderDisplay, rec.model, `${rec.pairs}P`, hasPrice ? rec.price : '']
+        .filter(item => item !== undefined && item !== null && String(item).trim() !== '')
+        .join('/');
+
+      const textarea = document.createElement('textarea');
+      textarea.value = textToCopy;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast(`已复制：${textToCopy}`);
+      } catch (err) {
+        showToast('复制失败，请手动复制', '!');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    // ==================== 每月合计汇总逻辑 ====================
+    function switchMonthlySubMode(mode) {
+      currentMonthlySubMode = mode;
+      const btnByMonth = document.getElementById('monthlySubModeByMonth');
+      const btnByWorker = document.getElementById('monthlySubModeByWorker');
+      const ctrlByMonth = document.getElementById('monthlyByMonthControls');
+      const ctrlByWorker = document.getElementById('monthlyByWorkerControls');
+
+      if (mode === 'BY_MONTH') {
+        btnByMonth.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        btnByWorker.className = 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        ctrlByMonth.classList.remove('hidden');
+        ctrlByWorker.classList.add('hidden');
+      } else {
+        btnByWorker.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-xs transition cursor-pointer';
+        btnByMonth.className = 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        ctrlByWorker.classList.remove('hidden');
+        ctrlByMonth.classList.add('hidden');
+      }
+      renderMonthlySummary();
+    }
+
+    function shiftTargetMonth(offset) {
+      const input = document.getElementById('monthlyTargetMonth');
+      if (offset === 0) {
+        input.value = getTodayStr().slice(0, 7);
+      } else {
+        const [y, m] = (input.value || getTodayStr().slice(0, 7)).split('-').map(Number);
+        const d = new Date(y, m - 1 + offset, 1);
+        input.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      }
+      renderMonthlySummary();
+    }
+
+    // 从月度汇总表点击下钻到单人当月明细流水
+    function drillDownToWorkerMonth(workerName, monthStr) {
+      document.getElementById('filterWorker').value = workerName;
+      document.getElementById('filterPeriod').value = 'CUSTOM_MONTH';
+      document.getElementById('filterCustomMonth').value = monthStr;
+      document.getElementById('filterSearch').value = '';
+      handlePeriodChange();
+      switchMainTab('records');
+      showToast(`已展开 ${workerName} (${monthStr}) 逐笔明细`);
+    }
+
+    function renderMonthlySummary() {
+      const thead = document.getElementById('monthlyTableHead');
+      const tbody = document.getElementById('monthlyTableBody');
+      const tfoot = document.getElementById('monthlyTableFoot');
+
+      if (currentMonthlySubMode === 'BY_MONTH') {
+        const targetMonth = document.getElementById('monthlyTargetMonth').value || getTodayStr().slice(0, 7);
+        const selectedWorker = document.getElementById('monthlyByMonthWorkerFilter').value || 'ALL';
+        const hideZero = document.getElementById('hideZeroWorkersCheckbox').checked;
+
+        // 筛选出该月份的所有记录
+        const monthRecords = state.records.filter(r => r.date && r.date.startsWith(targetMonth));
+
+        // 收集目标工人名单（指定单人或全厂工人）
+        const workerSet = selectedWorker === 'ALL'
+          ? new Set([...state.workers, ...monthRecords.map(r => r.worker)])
+          : new Set([selectedWorker]);
+        const summaryRows = [];
+
+        workerSet.forEach(w => {
+          const wRecs = monthRecords.filter(r => r.worker === w);
+          const count = wRecs.length;
+          const pairs = wRecs.reduce((acc, r) => acc + r.pairs, 0);
+          const amount = wRecs.reduce((acc, r) => acc + ((r.price !== null && r.price !== undefined && r.price !== '') ? r.pairs * r.price : 0), 0);
+
+          if (!hideZero || count > 0) {
+            summaryRows.push({ worker: w, count, pairs, amount });
+          }
+        });
+
+        // 按金额降序排列，金额相同按名单顺序
+        summaryRows.sort((a, b) => b.amount - a.amount);
+
+        let grandCount = 0;
+        let grandPairs = 0;
+        let grandAmount = 0;
+        let activeWorkerCount = 0;
+
+        thead.innerHTML = `
+          <tr class="border-b-2 border-slate-200 text-xs font-bold text-slate-500 uppercase">
+            <th class="py-2.5 px-2">工人姓名</th>
+            <th class="py-2.5 px-2 text-right num">记账笔数</th>
+            <th class="py-2.5 px-2 text-right num">当月总双数</th>
+            <th class="py-2.5 px-2 text-right num">当月总金额</th>
+            <th class="py-2.5 px-2 text-center no-print">明细</th>
+          </tr>
+        `;
+
+        tbody.innerHTML = '';
+        if (summaryRows.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-400">该月份暂无工人数据</td></tr>`;
+        } else {
+          summaryRows.forEach(row => {
+            grandCount += row.count;
+            grandPairs += row.pairs;
+            grandAmount += row.amount;
+            if (row.count > 0) activeWorkerCount++;
+
+            const tr = document.createElement('tr');
+            tr.onclick = () => drillDownToWorkerMonth(row.worker, targetMonth);
+            tr.className = 'hover:bg-blue-50/60 transition cursor-pointer';
+            tr.innerHTML = `
+              <td class="py-3 px-2 font-bold text-slate-900">${escapeHTML(row.worker)}</td>
+              <td class="py-3 px-2 text-right num text-slate-600">${row.count} 笔</td>
+              <td class="py-3 px-2 text-right num font-semibold text-slate-800">${Number(row.pairs.toFixed(2))}</td>
+              <td class="py-3 px-2 text-right num font-extrabold ${row.amount > 0 ? 'text-blue-700' : 'text-slate-400'}">${state.currency}${row.amount.toFixed(2)}</td>
+              <td class="py-3 px-2 text-center no-print">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-700">查看明细 &rsaquo;</span>
+              </td>
+            `;
+            tbody.appendChild(tr);
+          });
+        }
+
+        const formattedGrandPairs = Number(grandPairs.toFixed(2));
+        const formattedGrandAmount = grandAmount.toFixed(2);
+
+        document.getElementById('monthlyCard1Label').textContent = '当月活跃人数 / 总笔数';
+        document.getElementById('monthlyCard1Value').textContent = `${activeWorkerCount} 人 / ${grandCount} 笔`;
+        document.getElementById('monthlyTotalPairs').textContent = formattedGrandPairs;
+        document.getElementById('monthlyTotalAmount').textContent = formattedGrandAmount;
+
+        tfoot.innerHTML = `
+          <tr>
+            <td class="py-3 px-2 text-slate-900">${selectedWorker === 'ALL' ? '全厂当月总合计' : `${escapeHTML(selectedWorker)} 当月合计`} (${targetMonth})</td>
+            <td class="py-3 px-2 text-right num text-slate-800">${grandCount} 笔</td>
+            <td class="py-3 px-2 text-right num text-slate-900">${formattedGrandPairs}</td>
+            <td class="py-3 px-2 text-right num text-blue-700 text-base">${state.currency}${formattedGrandAmount}</td>
+            <td class="no-print"></td>
+          </tr>
+        `;
+      } else {
+        // 子模式2：单人历月趋势合计
+        const targetWorker = document.getElementById('monthlyTargetWorker').value;
+        const workerRecs = state.records.filter(r => r.worker === targetWorker);
+
+        // 按 YYYY-MM 分组聚合
+        const monthMap = {};
+        workerRecs.forEach(r => {
+          const m = (r.date || '').slice(0, 7);
+          if (!m) return;
+          if (!monthMap[m]) {
+            monthMap[m] = { month: m, count: 0, pairs: 0, amount: 0 };
+          }
+          monthMap[m].count += 1;
+          monthMap[m].pairs += r.pairs;
+          monthMap[m].amount += ((r.price !== null && r.price !== undefined && r.price !== '') ? r.pairs * r.price : 0);
+        });
+
+        const monthRows = Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month));
+
+        let allMonthsCount = 0;
+        let allMonthsPairs = 0;
+        let allMonthsAmount = 0;
+
+        thead.innerHTML = `
+          <tr class="border-b-2 border-slate-200 text-xs font-bold text-slate-500 uppercase">
+            <th class="py-2.5 px-2">月份</th>
+            <th class="py-2.5 px-2 text-right num">记账笔数</th>
+            <th class="py-2.5 px-2 text-right num">月度总双数</th>
+            <th class="py-2.5 px-2 text-right num">月度总金额</th>
+            <th class="py-2.5 px-2 text-center no-print">明细</th>
+          </tr>
+        `;
+
+        tbody.innerHTML = '';
+        if (monthRows.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-400">${escapeHTML(targetWorker)} 暂无历史计件记录</td></tr>`;
+        } else {
+          monthRows.forEach(row => {
+            allMonthsCount += row.count;
+            allMonthsPairs += row.pairs;
+            allMonthsAmount += row.amount;
+
+            const tr = document.createElement('tr');
+            tr.onclick = () => drillDownToWorkerMonth(targetWorker, row.month);
+            tr.className = 'hover:bg-blue-50/60 transition cursor-pointer';
+            tr.innerHTML = `
+              <td class="py-3 px-2 font-bold text-slate-900">${row.month}</td>
+              <td class="py-3 px-2 text-right num text-slate-600">${row.count} 笔</td>
+              <td class="py-3 px-2 text-right num font-semibold text-slate-800">${Number(row.pairs.toFixed(2))}</td>
+              <td class="py-3 px-2 text-right num font-extrabold text-blue-700">${state.currency}${row.amount.toFixed(2)}</td>
+              <td class="py-3 px-2 text-center no-print">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-700">查看明细 &rsaquo;</span>
+              </td>
+            `;
+            tbody.appendChild(tr);
+          });
+        }
+
+        const formattedPairs = Number(allMonthsPairs.toFixed(2));
+        const formattedAmount = allMonthsAmount.toFixed(2);
+
+        document.getElementById('monthlyCard1Label').textContent = '累计工作月份 / 总笔数';
+        document.getElementById('monthlyCard1Value').textContent = `${monthRows.length} 个月 / ${allMonthsCount} 笔`;
+        document.getElementById('monthlyTotalPairs').textContent = formattedPairs;
+        document.getElementById('monthlyTotalAmount').textContent = formattedAmount;
+
+        tfoot.innerHTML = `
+          <tr>
+            <td class="py-3 px-2 text-slate-900">${escapeHTML(targetWorker)} 历月累计总计</td>
+            <td class="py-3 px-2 text-right num text-slate-800">${allMonthsCount} 笔</td>
+            <td class="py-3 px-2 text-right num text-slate-900">${formattedPairs}</td>
+            <td class="py-3 px-2 text-right num text-blue-700 text-base">${state.currency}${formattedAmount}</td>
+            <td class="no-print"></td>
+          </tr>
+        `;
+      }
+    }
+
+    function printMonthlyStatement() {
+      // 确保当前处于每月合计视图并应用月度打印专属样式
+      if (currentMainTab !== 'monthly') {
+        switchMainTab('monthly');
+      }
+      document.body.classList.add('printing-monthly');
+
+      if (currentMonthlySubMode === 'BY_MONTH') {
+        const targetMonth = document.getElementById('monthlyTargetMonth').value || getTodayStr().slice(0, 7);
+        const selectedWorker = document.getElementById('monthlyByMonthWorkerFilter').value || 'ALL';
+        if (selectedWorker === 'ALL') {
+          document.getElementById('printMonthlyTitle').textContent = '全厂月度工资汇总表 (A4)';
+          document.getElementById('printMonthlySubject').textContent = '全厂所有工人';
+        } else {
+          document.getElementById('printMonthlyTitle').textContent = '单人每月工资合计单 (A4)';
+          document.getElementById('printMonthlySubject').textContent = selectedWorker;
+        }
+        document.getElementById('printMonthlyPeriod').textContent = targetMonth;
+      } else {
+        const targetWorker = document.getElementById('monthlyTargetWorker').value;
+        document.getElementById('printMonthlyTitle').textContent = '个人历月计件工资汇总表 (A4)';
+        document.getElementById('printMonthlySubject').textContent = targetWorker;
+        document.getElementById('printMonthlyPeriod').textContent = '全部历史月份';
+      }
+      document.getElementById('printMonthlyDateText').textContent = getTodayStr();
+
+      window.print();
+
+      // 打印对话框关闭后清理标记类
+      setTimeout(() => {
+        document.body.classList.remove('printing-monthly');
+      }, 300);
+    }
+
+    function exportMonthlyCSV() {
+      let csvContent = '';
+      let fileName = '';
+
+      if (currentMonthlySubMode === 'BY_MONTH') {
+        const targetMonth = document.getElementById('monthlyTargetMonth').value || getTodayStr().slice(0, 7);
+        const selectedWorker = document.getElementById('monthlyByMonthWorkerFilter').value || 'ALL';
+        const hideZero = document.getElementById('hideZeroWorkersCheckbox').checked;
+        const monthRecords = state.records.filter(r => r.date && r.date.startsWith(targetMonth));
+        const workerSet = selectedWorker === 'ALL'
+          ? new Set([...state.workers, ...monthRecords.map(r => r.worker)])
+          : new Set([selectedWorker]);
+
+        csvContent = '\uFEFF统计月份,工人姓名,记账笔数,当月总双数,当月总金额\n';
+        let grandCount = 0;
+        let grandPairs = 0;
+        let grandAmount = 0;
+
+        workerSet.forEach(w => {
+          const wRecs = monthRecords.filter(r => r.worker === w);
+          const count = wRecs.length;
+          const pairs = wRecs.reduce((acc, r) => acc + r.pairs, 0);
+          const amount = wRecs.reduce((acc, r) => acc + ((r.price !== null && r.price !== undefined && r.price !== '') ? r.pairs * r.price : 0), 0);
+          if (!hideZero || count > 0) {
+            grandCount += count;
+            grandPairs += pairs;
+            grandAmount += amount;
+            csvContent += `${targetMonth},"${w.replace(/"/g, '""')}",${count},${pairs},${amount.toFixed(2)}\n`;
+          }
+        });
+        csvContent += `${selectedWorker === 'ALL' ? '全厂合计' : selectedWorker + '当月合计'},,${grandCount},${grandPairs},${grandAmount.toFixed(2)}\n`;
+        fileName = selectedWorker === 'ALL'
+          ? `全厂月度工资汇总_${targetMonth}.csv`
+          : `${selectedWorker}_每月工资合计_${targetMonth}.csv`;
+      } else {
+        const targetWorker = document.getElementById('monthlyTargetWorker').value;
+        const workerRecs = state.records.filter(r => r.worker === targetWorker);
+        const monthMap = {};
+        workerRecs.forEach(r => {
+          const m = (r.date || '').slice(0, 7);
+          if (!m) return;
+          if (!monthMap[m]) monthMap[m] = { month: m, count: 0, pairs: 0, amount: 0 };
+          monthMap[m].count += 1;
+          monthMap[m].pairs += r.pairs;
+          monthMap[m].amount += ((r.price !== null && r.price !== undefined && r.price !== '') ? r.pairs * r.price : 0);
+        });
+
+        csvContent = '\uFEFF工人姓名,月份,记账笔数,月度总双数,月度总金额\n';
+        let totalCount = 0;
+        let totalPairs = 0;
+        let totalAmount = 0;
+        Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month)).forEach(row => {
+          totalCount += row.count;
+          totalPairs += row.pairs;
+          totalAmount += row.amount;
+          csvContent += `"${targetWorker.replace(/"/g, '""')}",${row.month},${row.count},${row.pairs},${row.amount.toFixed(2)}\n`;
+        });
+        csvContent += `历月总计,,${totalCount},${totalPairs},${totalAmount.toFixed(2)}\n`;
+        fileName = `${targetWorker}_历月计件汇总_${getTodayStr()}.csv`;
+      }
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast('月度汇总表格已导出');
+    }
+
+    // 编辑与删除单条记录
+    function openEditRecord(id) {
+      if (!ensureMembershipActive('修改记账记录')) return;
+      const rec = state.records.find(r => r.id === id);
+      if (!rec) return;
+
+      document.getElementById('editRecordId').value = rec.id;
+      document.getElementById('editDate').value = rec.date;
+      document.getElementById('editOrderNo').value = rec.orderNo || '';
+      document.getElementById('editModel').value = rec.model;
+      document.getElementById('editPairs').value = rec.pairs;
+      document.getElementById('editPrice').value = (rec.price !== null && rec.price !== undefined) ? rec.price : '';
+
+      const workerSelect = document.getElementById('editWorker');
+      workerSelect.innerHTML = '';
+      const allWorkers = Array.from(new Set([...state.workers, rec.worker]));
+      allWorkers.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w;
+        opt.textContent = w;
+        workerSelect.appendChild(opt);
+      });
+      workerSelect.value = rec.worker;
+
+      openModal('editRecordModal');
+    }
+
+    function handleUpdateRecord(e) {
+      e.preventDefault();
+      if (!ensureMembershipActive('保存记录修改')) return;
+      const id = document.getElementById('editRecordId').value;
+      const idx = state.records.findIndex(r => r.id === id);
+      if (idx === -1) return;
+
+      const date = document.getElementById('editDate').value;
+      const worker = document.getElementById('editWorker').value;
+      const orderNo = document.getElementById('editOrderNo').value.trim();
+      const model = document.getElementById('editModel').value.trim();
+      const pairs = parseFloat(document.getElementById('editPairs').value);
+      const rawPrice = document.getElementById('editPrice').value.trim();
+      const hasPrice = rawPrice !== '';
+      const price = hasPrice ? parseFloat(rawPrice) : null;
+
+      if (!model || isNaN(pairs) || pairs <= 0 || (hasPrice && (isNaN(price) || price < 0))) {
+        showToast('请输入有效的型号、双数和单价', '!');
+        return;
+      }
+
+      state.records[idx] = {
+        ...state.records[idx],
+        date,
+        worker,
+        orderNo,
+        model,
+        pairs,
+        price,
+        subtotal: hasPrice ? Number((pairs * price).toFixed(4)) : 0
+      };
+
+      // 若填写了单价，则同步更新价格库并自动回填同型号所有待定价记录
+      let backfilledCount = 0;
+      if (hasPrice) {
+        state.priceBook[model] = price;
+        backfilledCount = backfillUnpricedRecords(model, price);
+      }
+      saveState();
+      updateModelDatalistAndChips();
+      renderRecords();
+      renderMonthlySummary();
+      closeModal('editRecordModal');
+      if (backfilledCount > 0) {
+        showToast(`记录已更新，并自动补全 ${backfilledCount} 条同型号待定价记录`);
+      } else {
+        showToast('记录已更新');
+      }
+    }
+
+    function deleteRecord(id) {
+      if (!ensureMembershipActive('删除记账记录')) return;
+      openConfirm('删除计件记录', '确定要删除这条记账记录吗？删除后无法恢复。', () => {
+        state.records = state.records.filter(r => r.id !== id);
+        saveState();
+        renderRecords();
+        renderMonthlySummary();
+        showToast('记录已删除');
+      });
+    }
+
+    // ==================== 打印对账单 & 导出备份 ====================
+    function printStatement() {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) {
+        showToast('当前没有可打印的记录', '!');
+        return;
+      }
+
+      const workerVal = document.getElementById('filterWorker').value;
+      const periodSelect = document.getElementById('filterPeriod');
+      let periodLabel = periodSelect.options[periodSelect.selectedIndex].text;
+      if (periodSelect.value === 'CUSTOM_MONTH') {
+        periodLabel = document.getElementById('filterCustomMonth').value;
+      }
+
+      document.getElementById('printWorkerName').textContent = workerVal === 'ALL' ? '全部工人' : workerVal;
+      document.getElementById('printPeriodText').textContent = periodLabel;
+      document.getElementById('printDateText').textContent = getTodayStr();
+      document.getElementById('printRowCount').textContent = filtered.length;
+
+      window.print();
+    }
+
+    function exportCSV() {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) {
+        showToast('当前没有可导出的记录', '!');
+        return;
+      }
+
+      // 添加 UTF-8 BOM 防止 Excel 打开中文乱码
+      let csvContent = '\uFEFF日期,工人,单号,型号,双数,单价,小计金额\n';
+      let totalPairs = 0;
+      let totalAmount = 0;
+
+      filtered.forEach(r => {
+        const hasPrice = r.price !== null && r.price !== undefined && r.price !== '';
+        const sub = hasPrice ? r.pairs * r.price : 0;
+        totalPairs += r.pairs;
+        totalAmount += sub;
+        const row = [
+          r.date,
+          `"${(r.worker || '').replace(/"/g, '""')}"`,
+          `"${(r.orderNo || '').replace(/"/g, '""')}"`,
+          `"${(r.model || '').replace(/"/g, '""')}"`,
+          r.pairs,
+          hasPrice ? r.price : '待定价',
+          hasPrice ? sub.toFixed(2) : '0.00'
+        ].join(',');
+        csvContent += row + '\n';
+      });
+
+      csvContent += `合计,,,,${totalPairs},,${totalAmount.toFixed(2)}\n`;
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const workerName = document.getElementById('filterWorker').value === 'ALL' ? '全部工人' : document.getElementById('filterWorker').value;
+      link.href = url;
+      link.download = `计件对账_${workerName}_${getTodayStr()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast('Excel/CSV 表格已导出');
+    }
+
+    function backupJSON() {
+      if (targetDirHandle) {
+        writeJSONToDirectory(targetDirHandle)
+          .then(fileName => showToast(`已保存到文件夹「${targetDirHandle.name}」：${fileName}`))
+          .catch(() => {
+            downloadJSONFile();
+            showToast('完整数据包已下载保存');
+          });
+        return;
+      }
+      downloadJSONFile();
+      showToast('完整数据包已下载保存');
+    }
+
+    function restoreJSON(event) {
+      if (!ensureMembershipActive('恢复数据')) {
+        event.target.value = '';
+        return;
+      }
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (imported && Array.isArray(imported.records) && Array.isArray(imported.workers)) {
+            state = {
+              workers: imported.workers.length ? imported.workers : ['工人A'],
+              activeWorker: imported.activeWorker || imported.workers[0],
+              records: imported.records,
+              priceBook: imported.priceBook || {},
+              currency: imported.currency || '€'
+            };
+            saveState();
+            applyCurrencyUI();
+            renderWorkers();
+            updateModelDatalistAndChips();
+            updateRecentOrdersChips();
+            renderRecords();
+            renderMonthlySummary();
+            closeModal('settingsModal');
+            showToast(`成功恢复 ${state.records.length} 条记账数据`);
+          } else {
+            showToast('备份文件格式不正确', '!');
+          }
+        } catch (err) {
+          showToast('读取备份文件失败', '!');
+        }
+        event.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    // ==================== 弹窗与通用工具函数 ====================
+    function openModal(id) {
+      if (id === 'priceBookModal') {
+        renderPriceBookList();
+      } else if (id === 'settingsModal') {
+        updateAutoBackupUI();
+      }
+      document.getElementById(id).classList.remove('hidden');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    let pendingConfirmCallback = null;
+    function openConfirm(title, message, onConfirm) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMessage').textContent = message;
+      pendingConfirmCallback = onConfirm;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+
+    function closeConfirmModal() {
+      document.getElementById('confirmModal').classList.add('hidden');
+      pendingConfirmCallback = null;
+    }
+
+    document.getElementById('confirmActionBtn').onclick = function () {
+      if (typeof pendingConfirmCallback === 'function') {
+        pendingConfirmCallback();
+      }
+      closeConfirmModal();
+    };
+
+    let toastTimer = null;
+    function showToast(msg, icon = '✓') {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      document.getElementById('toastIcon').textContent = icon;
+      toast.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0');
+      }, 2400);
+    }
+
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeJS(str) {
+      return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+  </script>
+</body>
+</html>
