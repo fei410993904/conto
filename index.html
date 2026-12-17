@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>计件记账助手</title>
+  <!-- PWA Manifest 与主题色（支持安卓/iOS安装到主屏幕） -->
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="计件记账">
+  <link rel="apple-touch-icon" href="https://placehold.co/192x192/f59e0b/0f172a.png?text=%E8%AE%B0">
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Supabase JS SDK v2 -->
@@ -3475,6 +3482,15 @@
 
     function escapeJS(str) {
       return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // ==================== 注册 Service Worker (PWA 安装支持) ====================
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((err) => {
+          console.warn('Service Worker 注册失败:', err);
+        });
+      });
     }
   </script>
 </body>
