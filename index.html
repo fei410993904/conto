@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>记账助手</title>
+  <title>计件记账助手</title>
   <!-- PWA Manifest 与主题色（支持安卓/iOS安装到主屏幕） -->
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#0f172a">
@@ -288,14 +288,14 @@
       <!-- 工人下拉菜单与快捷新增 -->
       <div class="flex items-center gap-2 mb-1.5">
         <select id="activeWorkerSelect" onchange="selectActiveWorker(this.value)"
-          class="flex-1 px-3 py-2 rounded-lg font-bold text-[16px] sm:text-sm bg-slate-50 text-slate-900 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition cursor-pointer leading-tight">
+          class="flex-1 px-3 py-1 rounded-lg font-bold text-xs sm:text-sm bg-slate-50 text-slate-900 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition cursor-pointer leading-tight">
           <!-- 动态渲染工人选项 -->
         </select>
         <div class="flex items-stretch gap-1.5 shrink-0">
-          <button type="button" onclick="openModal('workerModal')" class="px-2.5 py-2 rounded-lg font-semibold text-xs bg-white text-blue-600 hover:bg-blue-50 border border-dashed border-blue-300 flex items-center justify-center transition cursor-pointer leading-tight whitespace-nowrap">
+          <button type="button" onclick="openModal('workerModal')" class="px-2.5 py-1 rounded-lg font-semibold text-xs bg-white text-blue-600 hover:bg-blue-50 border border-dashed border-blue-300 flex items-center justify-center transition cursor-pointer leading-tight whitespace-nowrap">
             + 新增工人
           </button>
-          <button type="button" onclick="openModal('priceBookModal')" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs font-semibold text-amber-400 border border-slate-700 flex items-center justify-center gap-1 transition cursor-pointer leading-tight whitespace-nowrap">
+          <button type="button" onclick="openModal('priceBookModal')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs font-semibold text-amber-400 border border-slate-700 flex items-center justify-center gap-1 transition cursor-pointer leading-tight whitespace-nowrap">
             <span>价格库</span>
             <span id="priceBookCountBadge" class="bg-amber-500/20 text-amber-300 text-[10px] px-1 rounded-full">0</span>
           </button>
@@ -309,7 +309,7 @@
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
-            录入货品计件信息
+            第二步：录入货品计件信息
           </span>
           <div class="flex items-center gap-2">
             <label for="entryDate" class="text-xs text-slate-500 font-medium">日期:</label>
@@ -326,9 +326,9 @@
                 删除此条
               </button>
             </div>
-            <div class="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1.5 sm:gap-2.5">
-              <!-- 单号 (缩小1/3 -> 占5份) -->
-              <div class="col-span-5 min-w-0">
+            <div class="grid grid-cols-12 gap-1.5 sm:gap-2.5">
+              <!-- 单号 (缩小1/3 -> 占3份) -->
+              <div class="col-span-3 min-w-0">
                 <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单号</label>
                 <input type="text" placeholder="可不填" autocomplete="off"
                   class="row-order w-full px-2 sm:px-2.5 py-2 text-xs sm:text-sm font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
@@ -336,13 +336,13 @@
                 <div id="recentOrdersChips" class="recent-orders-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
               </div>
 
-              <!-- 型号 (增加1/3 -> 占9份) -->
-              <div class="col-span-9 min-w-0 relative">
+              <!-- 型号 (增加1/3 -> 占5份) -->
+              <div class="col-span-5 min-w-0 relative">
                 <div class="flex items-center justify-between mb-1 gap-0.5">
                   <label class="block text-[11px] sm:text-xs font-bold text-slate-700 truncate">型号 <span class="text-red-500">*</span></label>
                   <span class="row-auto-price-badge hidden text-[9px] font-bold bg-emerald-100 text-emerald-700 px-1 py-0.2 rounded shrink-0">已匹配</span>
                 </div>
-                <input type="text" list="modelDatalist" required placeholder="输入型号" autocomplete="off"
+                <input type="text" required placeholder="输入型号" autocomplete="off"
                   onfocus="openModelDropdown(this)"
                   oninput="handleRowModelInput(this); openModelDropdown(this)"
                   onblur="closeModelDropdownDelayed(this)"
@@ -353,16 +353,16 @@
                 <div class="quick-models-chips flex gap-1 mt-1 overflow-x-auto no-scrollbar"></div>
               </div>
 
-              <!-- 双数 (原3份 -> 减小1/3占3份) -->
-              <div class="col-span-3 min-w-0">
+              <!-- 双数 (原3份 -> 减小1/3占2份) -->
+              <div class="col-span-2 min-w-0">
                 <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">数量 <span class="text-red-500">*</span></label>
                 <input type="number" step="any" min="0.01" required placeholder="双数"
                   oninput="updateLiveSubtotal()"
                   class="row-pairs w-full px-1.5 sm:px-2 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
               </div>
 
-              <!-- 单价 (原3份 -> 减小1/3占3份) -->
-              <div class="col-span-3 min-w-0">
+              <!-- 单价 (原3份 -> 减小1/3占2份) -->
+              <div class="col-span-2 min-w-0">
                 <label class="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1 truncate">单价(<span class="currency-symbol">€</span>)</label>
                 <input type="number" step="any" min="0" placeholder="可空"
                   oninput="updateLiveSubtotal()"
@@ -371,8 +371,6 @@
             </div>
           </div>
         </div>
-
-        <datalist id="modelDatalist"></datalist>
 
         <!-- 实时小计展示条 -->
         <div class="pt-2 flex items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
@@ -2309,17 +2307,43 @@
           <span class="font-bold text-slate-900 truncate">${escapeHTML(item.model)}</span>
           ${priceHtml}
         `;
-        // 使用 mousedown / touchstart 抢在 blur 之前触发选中
-        const selectItem = (ev) => {
-          ev.preventDefault();
+        // 允许在下拉列表中点住上下滑动滚动，仅在轻点（非滑动）时才选中该型号
+        let touchStartY = 0;
+        let isDragging = false;
+        const selectItem = () => {
           inputEl.value = item.model;
           handleRowModelInput(inputEl);
           dropdown.classList.add('hidden');
           const pairsInput = rowEl.querySelector('.row-pairs');
           if (pairsInput) pairsInput.focus();
         };
-        btn.addEventListener('mousedown', selectItem);
-        btn.addEventListener('touchstart', selectItem, { passive: false });
+        // 阻止桌面端点击时输入框先失焦收起下拉菜单
+        btn.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+        });
+        btn.addEventListener('touchstart', (ev) => {
+          if (ev.touches && ev.touches.length > 0) {
+            touchStartY = ev.touches[0].clientY;
+          }
+          isDragging = false;
+        }, { passive: true });
+        btn.addEventListener('touchmove', (ev) => {
+          if (ev.touches && ev.touches.length > 0) {
+            if (Math.abs(ev.touches[0].clientY - touchStartY) > 6) {
+              isDragging = true;
+            }
+          }
+        }, { passive: true });
+        btn.addEventListener('touchend', (ev) => {
+          if (!isDragging) {
+            ev.preventDefault();
+            selectItem();
+          }
+        });
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          selectItem();
+        });
         dropdown.appendChild(btn);
       });
 
@@ -2363,19 +2387,10 @@
     }
 
     function updateModelDatalistAndChips() {
-      const datalist = document.getElementById('modelDatalist');
       const allModels = getAllKnownModels();
       const pricedModels = Object.keys(state.priceBook);
 
       document.getElementById('priceBookCountBadge').textContent = pricedModels.length;
-
-      datalist.innerHTML = '';
-      allModels.forEach(item => {
-        const opt = document.createElement('option');
-        opt.value = item.model;
-        opt.label = (item.price !== null && item.price !== undefined) ? `单价: ${state.currency}${item.price}` : '待定价';
-        datalist.appendChild(opt);
-      });
 
       // 为每一行的常用型号快捷标签渲染（最多6个）
       document.querySelectorAll('.quick-models-chips').forEach(chipsContainer => {
@@ -2568,7 +2583,7 @@
               <label class="block text-[11px] sm:text-xs font-bold text-slate-700 truncate">型号 <span class="text-red-500">*</span></label>
               <span class="row-auto-price-badge hidden text-[9px] font-bold bg-emerald-100 text-emerald-700 px-1 py-0.2 rounded shrink-0">已匹配</span>
             </div>
-            <input type="text" list="modelDatalist" required placeholder="输入型号" autocomplete="off"
+            <input type="text" required placeholder="输入型号" autocomplete="off"
               onfocus="openModelDropdown(this)"
               oninput="handleRowModelInput(this); openModelDropdown(this)"
               onblur="closeModelDropdownDelayed(this)"
