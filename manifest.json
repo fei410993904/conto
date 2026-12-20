@@ -1,7 +1,7 @@
 {
   "name": "计件记账助手",
   "short_name": "计件记账",
-  "description": "云端计件记账与单据打印助手",
+  "description": "云端计件记账与单据打印",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
