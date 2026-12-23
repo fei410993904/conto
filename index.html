@@ -822,11 +822,14 @@
           </div>
           <!-- 持久显示的同步错误诊断框 -->
           <div id="settingsSyncErrorBox" class="hidden p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] font-mono text-red-700 break-all leading-relaxed"></div>
-          <div class="flex items-center gap-2 pt-1">
-            <button type="button" id="settingsSyncNowBtn" onclick="manualSyncFromCloud()" class="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition cursor-pointer">
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button type="button" id="settingsSyncNowBtn" onclick="manualSyncFromCloud()" class="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap">
               立即双向同步
             </button>
-            <button type="button" id="settingsAuthSwitchBtn" onclick="openAuthScreenFromSettings()" class="py-2 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold rounded-lg transition cursor-pointer">
+            <button type="button" id="settingsChangePwdBtn" onclick="openChangePasswordModal()" class="py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap">
+              修改密码
+            </button>
+            <button type="button" id="settingsAuthSwitchBtn" onclick="openAuthScreenFromSettings()" class="py-2 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap">
               登录 / 切换账号
             </button>
           </div>
@@ -988,6 +991,45 @@
           打开客服微信图片链接
         </a>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 7：修改登录密码 ==================== -->
+  <div id="changePasswordModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">修改登录密码</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">修改后所有设备需使用新密码登录</p>
+        </div>
+        <button type="button" onclick="closeModal('changePasswordModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <form id="changePasswordForm" onsubmit="handleChangePassword(event)" class="p-5 space-y-4">
+        <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 break-all">
+          当前账号：<span id="changePwdUserEmail" class="font-bold text-slate-900">--</span>
+        </div>
+        <div>
+          <label for="newPasswordInput" class="block text-xs font-bold text-slate-700 mb-1">新密码 <span class="text-red-500">*</span></label>
+          <input type="password" id="newPasswordInput" required minlength="6" autocomplete="new-password" placeholder="请输入至少 6 位新密码"
+            class="w-full px-3.5 py-2.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+        </div>
+        <div>
+          <label for="confirmNewPasswordInput" class="block text-xs font-bold text-slate-700 mb-1">确认新密码 <span class="text-red-500">*</span></label>
+          <input type="password" id="confirmNewPasswordInput" required minlength="6" autocomplete="new-password" placeholder="请再次输入新密码"
+            class="w-full px-3.5 py-2.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+        </div>
+        <div id="changePwdFeedback" class="hidden p-2.5 rounded-xl text-xs font-semibold border leading-relaxed"></div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" onclick="closeModal('changePasswordModal')" class="px-4 py-2 text-xs sm:text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer">
+            取消
+          </button>
+          <button type="submit" id="changePwdSubmitBtn" class="px-5 py-2 text-xs sm:text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition cursor-pointer">
+            确认修改
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1166,6 +1208,80 @@
     function openAuthScreenFromSettings() {
       closeModal('settingsModal');
       showAuthScreen();
+    }
+
+    // ==================== 登录后修改密码 ====================
+    function openChangePasswordModal() {
+      if (!supabaseClient || !currentCloudUser) {
+        showToast('请先登录云端账号后再修改密码', '!');
+        return;
+      }
+      const emailEl = document.getElementById('changePwdUserEmail');
+      if (emailEl) emailEl.textContent = currentCloudUser.email || '未知账号';
+      document.getElementById('newPasswordInput').value = '';
+      document.getElementById('confirmNewPasswordInput').value = '';
+      const feedback = document.getElementById('changePwdFeedback');
+      if (feedback) {
+        feedback.classList.add('hidden');
+        feedback.textContent = '';
+      }
+      closeModal('settingsModal');
+      openModal('changePasswordModal');
+    }
+
+    async function handleChangePassword(e) {
+      e.preventDefault();
+      if (!supabaseClient || !currentCloudUser) {
+        showToast('当前未登录云端账号', '!');
+        return;
+      }
+      const newPassword = document.getElementById('newPasswordInput').value;
+      const confirmPassword = document.getElementById('confirmNewPasswordInput').value;
+      const feedback = document.getElementById('changePwdFeedback');
+      const submitBtn = document.getElementById('changePwdSubmitBtn');
+
+      const showFeedback = (msg, isError = true) => {
+        if (!feedback) return;
+        feedback.textContent = msg;
+        feedback.className = isError
+          ? 'p-2.5 rounded-xl text-xs font-semibold border leading-relaxed bg-red-50 text-red-700 border-red-200'
+          : 'p-2.5 rounded-xl text-xs font-semibold border leading-relaxed bg-emerald-50 text-emerald-700 border-emerald-200';
+      };
+
+      if (!newPassword || newPassword.length < 6) {
+        showFeedback('新密码长度至少需要 6 位。');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        showFeedback('两次输入的新密码不一致，请重新确认。');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      const origText = submitBtn.textContent;
+      submitBtn.textContent = '正在修改...';
+
+      try {
+        const { error } = await supabaseClient.auth.updateUser({ password: newPassword });
+        if (error) throw error;
+        showFeedback('密码修改成功！下次登录请使用新密码。', false);
+        showToast('登录密码已更新');
+        setTimeout(() => {
+          closeModal('changePasswordModal');
+        }, 1200);
+      } catch (err) {
+        console.error('修改密码失败:', err);
+        let msg = err && err.message ? err.message : '修改失败，请稍后重试';
+        if (msg.includes('New password should be different')) {
+          msg = '新密码不能与当前密码相同。';
+        } else if (msg.includes('Auth session missing')) {
+          msg = '登录状态已失效，请重新登录后再修改密码。';
+        }
+        showFeedback(msg);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origText;
+      }
     }
 
     async function handleHeaderAuthAction() {
